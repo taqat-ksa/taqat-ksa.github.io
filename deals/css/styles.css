@@ -440,3 +440,8 @@ tr.click:hover { background: var(--surface-2); }
 @media print {
   .report .table-wrap { overflow: visible !important; }
 }
+
+/* شاشة تسجيل الدخول (البريد الإلكتروني + كلمة السر) */
+.login-card .login-sub { margin: 4px 0 8px; font-size: 1.05rem; color: var(--orange, #ee7203); }
+.login-card .field input[dir="ltr"] { text-align: left; }
+.login-inline .field { display: block; margin-bottom: 8px; max-width: 420px; }
