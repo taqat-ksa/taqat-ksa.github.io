@@ -381,7 +381,7 @@ function render(options) {
   }
   const main = document.getElementById("main");
   // لا نعيد بناء صفحة الستوك عند التحديث الدوري حتى لا يُعاد تحميل الشيت قبل موعده.
-  const keepStock = ui.screen === "stock" && !(options && options.force) && main.querySelector("#stock-frame");
+  const keepStock = ui.screen === "stock" && !(options && options.force) && main.querySelector("#stock-root");
   if (!keepStock) main.innerHTML = mainHtml();
   manageStockTimer();
   renderDrawer();
@@ -405,8 +405,10 @@ function stockTimeLabel() {
   return new Date(stockLastReload).toLocaleTimeString("ar-SA-u-ca-gregory-nu-latn", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" });
 }
 function stockHtml() {
-  return `<div class="page-head stock-head"><div><h1>الستوك</h1><p class="muted">شيت الستوك المباشر للشركة (SharePoint).</p></div>
-    <div class="inline">
+  return `<div id="stock-root" class="stock-root">${window.StockUI ? window.StockUI.html() : stockLiveHtml()}</div>`;
+}
+function stockLiveHtml() {
+  return `<div class="stock-head"><div class="inline">
       <button class="btn primary" type="button" data-action="stock-reload">تحديث الآن</button>
       <a class="btn" href="${esc(STOCK_OPEN_URL)}" target="_blank" rel="noopener noreferrer">افتح في نافذة جديدة</a>
       <span class="muted stock-updated">آخر تحديث: <span id="stock-updated">${esc(stockTimeLabel())}</span></span>
@@ -1483,7 +1485,15 @@ function onClick(event) {
   if (!el) return;
   const action = el.dataset.action;
   const id = el.dataset.id;
-  if (action === "nav") { ui.screen = el.dataset.screen; ui.alertsOpen = false; render(); manageStockTimer(); return; }
+  if (action === "nav") {
+    const wasStock = ui.screen === "stock";
+    ui.screen = el.dataset.screen;
+    ui.alertsOpen = false;
+    render();
+    manageStockTimer();
+    if (ui.screen === "stock" && !wasStock && window.StockUI) window.StockUI.onOpen();
+    return;
+  }
   if (action === "stock-reload") { reloadStockFrame(); return; }
   if (action === "sync-info") {
     const pop = document.getElementById("sync-pop");
