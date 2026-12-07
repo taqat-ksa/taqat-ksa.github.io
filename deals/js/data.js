@@ -52,7 +52,7 @@ const DEFAULT_LISTS = {
   customers: [
   ],
   people: [
-    { id: "p-mohammad", name: "محمد الصمادي", role: "بائع WR-ME", email: "", builtin: true },
+    { id: "p-mohammad", name: "محمد الصمادي", role: "بائع WR - MA", email: "", builtin: true },
     { id: "p-tamir", name: "تامر خليل مسعود", role: "حجوزات وستوك", email: "", builtin: true },
     { id: "p-mahmoud", name: "محمود عبيدات", role: "مدير", email: "", builtin: true },
     { id: "p-ahmad", name: "أحمد صبحي", role: "مشرف مبيعات WR", email: "", builtin: true },

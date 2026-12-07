@@ -1,12 +1,12 @@
-/* واجهة متابعة الديلات. تعمل من المتصفح مباشرة، وتزامن مع السيرفر بعد تسجيل الدخول بالبريد الإلكتروني وكلمة السر. */
+/* واجهة متابعة الديلات. تعمل من المتصفح مباشرة، وتزامن مع السيرفر بعد تسجيل الدخول باسم المستخدم وكلمة السر. */
 
 /* خادم المزامنة (مخفي). الواجهة نفسها مستضافة على GitHub Pages. */
 const SYNC_API = "https://juffali-deals-me.netlify.app/.netlify/functions/state";
 
 const CACHE_KEY = "juffali.me.cache.v1";
 const SESSION_KEY = "juffali.me.session";
-const MIN_PASSWORD = 6;
-const MSG_BAD_LOGIN = "البريد أو كلمة السر غير صحيحة";
+const MIN_PASSWORD = 4;
+const MSG_BAD_LOGIN = "اسم المستخدم أو كلمة السر غير صحيحة";
 const NOTIFY_KEY = "juffali.me.notified";
 
 const ui = {
@@ -35,6 +35,9 @@ const ui = {
   adding: null,
   loginError: "",
   authMode: "loading",
+  resetToken: "",
+  resetDone: false,
+  forgotSent: false,
 };
 
 let state = null;
@@ -337,14 +340,14 @@ function updateBell() {
   count.textContent = n > 9 ? "9+" : String(n);
 }
 function shellHtml() {
-  const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["report", "التقرير"], ["settings", "الإعدادات"]];
+  const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["report", "التقرير"], ["settings", "الإعدادات"]];
   const nav = items.map(([id, label]) => `<button class="navbtn${ui.screen === id ? " active" : ""}" data-action="nav" data-screen="${id}">${label}</button>`).join("");
   const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong>${label.slice(0, 1)}</strong>${label}</button>`).join("");
   return `
     <header class="top">
       <div class="brand">
         <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
-        <div class="sub">محمد الصمادي · WR-ME · جدة</div>
+        <div class="sub">محمد الصمادي · WR - MA · جدة</div>
       </div>
       <nav class="topnav">${nav}</nav>
       <div class="top-tools">
@@ -376,7 +379,11 @@ function render(options) {
     bindDrag();
     return;
   }
-  document.getElementById("main").innerHTML = mainHtml();
+  const main = document.getElementById("main");
+  // لا نعيد بناء صفحة الستوك عند التحديث الدوري حتى لا يُعاد تحميل الشيت قبل موعده.
+  const keepStock = ui.screen === "stock" && !(options && options.force) && main.querySelector("#stock-frame");
+  if (!keepStock) main.innerHTML = mainHtml();
+  manageStockTimer();
   renderDrawer();
   renderModal();
   if (ui.alertsOpen) {
@@ -386,11 +393,53 @@ function render(options) {
   }
   bindDrag();
 }
+
+// شيت الستوك: يُعرض مباشرة من SharePoint داخل iframe — لا يُجلب ولا يُخزَّن أي شيء من الشيت في السيرفر.
+const STOCK_OPEN_URL = "https://eajbcomsa.sharepoint.com/:x:/r/sites/JCV/Shared%20Documents/Historical%20Reports/Juffali%20Trucks/Trucks%20Stock%20Sheet/Stock%20%20Sheet.xlsx?d=w08c06e92062c4b04bb5fb29f07654022&csf=1&web=1&e=3NiNJ8";
+const STOCK_EMBED_URL = STOCK_OPEN_URL.replace("web=1", "action=embedview&wdAllowInteractivity=True");
+const STOCK_RELOAD_MS = 10 * 60 * 1000;
+let stockTimer = null;
+let stockLastReload = null;
+function stockTimeLabel() {
+  if (!stockLastReload) return "—";
+  return new Date(stockLastReload).toLocaleTimeString("ar-SA-u-ca-gregory-nu-latn", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" });
+}
+function stockHtml() {
+  return `<div class="page-head stock-head"><div><h1>الستوك</h1><p class="muted">شيت الستوك المباشر للشركة (SharePoint).</p></div>
+    <div class="inline">
+      <button class="btn primary" type="button" data-action="stock-reload">تحديث الآن</button>
+      <a class="btn" href="${esc(STOCK_OPEN_URL)}" target="_blank" rel="noopener noreferrer">افتح في نافذة جديدة</a>
+      <span class="muted stock-updated">آخر تحديث: <span id="stock-updated">${esc(stockTimeLabel())}</span></span>
+    </div></div>
+  <p class="muted stock-note">يظهر الشيت إذا كنت مسجّل دخول بحساب الشركة (Microsoft) على نفس المتصفح؛ إذا ما ظهر افتحه بنافذة جديدة.</p>
+  <div class="stock-frame-wrap"><iframe id="stock-frame" class="stock-frame" src="${esc(STOCK_EMBED_URL)}" title="شيت الستوك" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>`;
+}
+function reloadStockFrame() {
+  const frame = document.getElementById("stock-frame");
+  if (!frame) return;
+  frame.src = STOCK_EMBED_URL + "&_r=" + Date.now();
+  stockLastReload = Date.now();
+  const label = document.getElementById("stock-updated");
+  if (label) label.textContent = stockTimeLabel();
+}
+function manageStockTimer() {
+  const onStock = ui.gate === "app" && ui.screen === "stock";
+  if (onStock && !stockTimer) {
+    if (!stockLastReload) stockLastReload = Date.now();
+    stockTimer = setInterval(() => {
+      if (ui.gate === "app" && ui.screen === "stock" && document.visibilityState === "visible") reloadStockFrame();
+    }, STOCK_RELOAD_MS);
+  } else if (!onStock && stockTimer) {
+    clearInterval(stockTimer);
+    stockTimer = null;
+  }
+}
 function mainHtml() {
   if (ui.screen === "home") return homeHtml();
   if (ui.screen === "deals") return dealsHtml();
   if (ui.screen === "prospects") return prospectsHtml();
   if (ui.screen === "report") return reportHtml();
+  if (ui.screen === "stock") return stockHtml();
   return settingsHtml();
 }
 
@@ -582,7 +631,7 @@ function reportHtml() {
         <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
         <div class="report-meta">
           <h1>تقرير المدير — متابعة الديلات والتوقع</h1>
-          <p>البائع: <strong>WR - ME</strong> · جدة · التاريخ: ${esc(formatDate(model.day))}</p>
+          <p>البائع: <strong>WR - MA</strong> · جدة · التاريخ: ${esc(formatDate(model.day))}</p>
         </div>
       </header>
       <div class="report-accent"></div>
@@ -607,7 +656,7 @@ function reportHtml() {
           <div class="table-wrap"><table class="rt"><thead><tr><th>الاحتمال</th><th>العدد</th><th>القيمة</th><th>المرجحة</th></tr></thead><tbody>${probRows}</tbody></table></div>
         </div>
       </div>
-      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · WR - ME</span></footer>
+      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · WR - MA</span></footer>
     </article>`;
 }
 
@@ -1144,7 +1193,7 @@ async function resetSeed() {
 function loginHtml() {
   const head = `<div class="wordmark"><span class="en">JuffaliTrucks</span></div>
     <h1>متابعة الديلات</h1>
-    <p class="muted">محمد الصمادي · WR-ME · جدة</p>`;
+    <p class="muted">محمد الصمادي · WR - MA · جدة</p>`;
   const error = `<p id="login-error" class="errors" ${ui.loginError ? "" : "hidden"}>${esc(ui.loginError)}</p>`;
   if (ui.authMode === "loading") {
     return `<div class="login"><div class="login-card">${head}<p class="muted">جارٍ التحقق…</p></div></div>`;
@@ -1155,12 +1204,14 @@ function loginHtml() {
     <div class="inline"><button class="btn primary" type="button" data-action="retry-status">إعادة المحاولة</button></div>
   </div></div>`;
   }
+  if (ui.authMode === "forgot") return forgotHtml(head, error);
+  if (ui.authMode === "reset") return resetHtml(head, error);
   if (ui.authMode === "setup") {
     return `<div class="login"><form class="login-card" id="setup-form" autocomplete="on">
     ${head}
     <h2 class="login-sub">إعداد الدخول لأول مرة</h2>
-    <p class="muted">أدخل البريد الإلكتروني للشركة واختر كلمة سر جديدة. تُحفظ على السيرفر مشفّرة، وتستخدمها بعدها لتسجيل الدخول من أي جهاز.</p>
-    <label class="field"><span>البريد الإلكتروني</span><input id="setup-email" type="email" inputmode="email" autocomplete="username" dir="ltr" required></label>
+    <p class="muted">أدخل اسم المستخدم واختر كلمة سر جديدة. تُحفظ على السيرفر مشفّرة، وتستخدمها بعدها لتسجيل الدخول من أي جهاز.</p>
+    <label class="field"><span>اسم المستخدم</span><input id="setup-user" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="مثال: MJS" dir="ltr" required></label>
     <label class="field"><span>كلمة السر الجديدة</span><input id="setup-pass" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
     <label class="field"><span>تأكيد كلمة السر</span><input id="setup-pass2" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
     <p class="muted">كلمة السر ${MIN_PASSWORD} أحرف على الأقل.</p>
@@ -1170,10 +1221,49 @@ function loginHtml() {
   }
   return `<div class="login"><form class="login-card" id="login-form" autocomplete="on">
     ${head}
-    <label class="field"><span>البريد الإلكتروني</span><input id="login-email" type="email" inputmode="email" autocomplete="username" dir="ltr" required></label>
+    <label class="field"><span>اسم المستخدم</span><input id="login-user" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="مثال: MJS" dir="ltr" required></label>
     <label class="field"><span>كلمة السر</span><input id="login-pass" type="password" autocomplete="current-password" required></label>
     ${error}
     <div class="inline"><button class="btn primary" type="submit">تسجيل الدخول</button></div>
+    <p class="forgot-line"><button class="linkbtn" type="button" data-action="forgot">نسيت كلمة السر؟</button></p>
+  </form></div>`;
+}
+function forgotHtml(head, error) {
+  if (ui.forgotSent) {
+    return `<div class="login"><div class="login-card">
+    ${head}
+    <h2 class="login-sub">نسيت كلمة السر؟</h2>
+    <p>إذا كان الحساب موجوداً، وصل رابط على الإيميل الاحتياطي <bdi dir="ltr">m•••@gmail.com</bdi></p>
+    <p class="muted">الرابط صالح لمدة 30 دقيقة ويُستخدم مرة واحدة. تحقق من البريد الوارد ومجلد الرسائل غير المرغوب فيها.</p>
+    ${error}
+    <div class="inline"><button class="btn primary" type="button" data-action="back-login">العودة لتسجيل الدخول</button></div>
+  </div></div>`;
+  }
+  return `<div class="login"><div class="login-card">
+    ${head}
+    <h2 class="login-sub">نسيت كلمة السر؟</h2>
+    <p class="muted">سنرسل رابط إعادة تعيين كلمة السر إلى الإيميل الاحتياطي <bdi dir="ltr">m•••@gmail.com</bdi></p>
+    ${error}
+    <div class="inline"><button class="btn primary" type="button" data-action="forgot-send">إرسال رابط إعادة التعيين</button><button class="btn" type="button" data-action="back-login">رجوع</button></div>
+  </div></div>`;
+}
+function resetHtml(head, error) {
+  if (ui.resetDone) {
+    return `<div class="login"><div class="login-card">
+    ${head}
+    <h2 class="login-sub">تم تغيير كلمة السر</h2>
+    <p class="muted">تم تسجيل الخروج من جميع الأجهزة. سجّل الدخول بكلمة السر الجديدة.</p>
+    <div class="inline"><button class="btn primary" type="button" data-action="back-login">تسجيل الدخول</button></div>
+  </div></div>`;
+  }
+  return `<div class="login"><form class="login-card" id="reset-form" autocomplete="on">
+    ${head}
+    <h2 class="login-sub">إعادة تعيين كلمة السر</h2>
+    <label class="field"><span>كلمة السر الجديدة</span><input id="reset-pass" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+    <label class="field"><span>تأكيد كلمة السر</span><input id="reset-pass2" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+    <p class="muted">كلمة السر ${MIN_PASSWORD} أحرف على الأقل.</p>
+    ${error}
+    <div class="inline"><button class="btn primary" type="submit">حفظ كلمة السر الجديدة</button></div>
   </form></div>`;
 }
 function renderLogin() {
@@ -1187,6 +1277,7 @@ async function showGate() {
   renderLogin();
   const configured = await fetchAuthStatus();
   ui.authMode = configured === null ? "offline" : (configured ? "login" : "setup");
+  if (ui.resetToken && ui.authMode !== "offline") ui.authMode = "reset";
   ui.loginError = savedError;
   renderLogin();
 }
@@ -1206,13 +1297,13 @@ function lockMessage(data) {
   return `محاولات كثيرة خاطئة. حاول مرة أخرى بعد ${mins} دقائق.`;
 }
 async function submitLogin() {
-  const email = val("login-email").trim();
+  const username = val("login-user").trim();
   const password = val("login-pass");
-  if (!email || !password) return;
+  if (!username || !password) return;
   const btn = document.querySelector("#login-form button[type=submit]");
   if (btn) { btn.disabled = true; btn.textContent = "جارٍ الدخول…"; }
   let res;
-  try { res = await authRequest("?login=1", { email: email, password: password }); }
+  try { res = await authRequest("?login=1", { username: username, password: password }); }
   catch (error) {
     ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى.";
     renderLogin();
@@ -1226,24 +1317,81 @@ async function submitLogin() {
   renderLogin();
 }
 async function submitSetup() {
-  const email = val("setup-email").trim();
+  const username = val("setup-user").trim();
   const password = val("setup-pass");
   const confirm = val("setup-pass2");
-  if (!email || !password) return;
+  if (!username || !password) return;
   if (password.length < MIN_PASSWORD) { ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`; renderLogin(); return; }
   if (password !== confirm) { ui.loginError = "كلمة السر وتأكيدها غير متطابقين."; renderLogin(); return; }
   let res;
-  try { res = await authRequest("?setup=1", { email: email, password: password }); }
+  try { res = await authRequest("?setup=1", { username: username, password: password }); }
   catch (error) {
     ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى.";
     renderLogin();
     return;
   }
   if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt); return; }
-  if (res.status === 403) ui.loginError = "هذا البريد الإلكتروني غير مسموح له بإعداد الدخول. استخدم البريد الإلكتروني للشركة.";
-  else if (res.status === 409) { ui.authMode = "login"; ui.loginError = "تم إعداد الدخول مسبقاً. سجّل الدخول بالبريد الإلكتروني وكلمة السر."; }
+  if (res.status === 403) ui.loginError = "اسم المستخدم هذا غير مسموح له بإعداد الدخول.";
+  else if (res.status === 409) { ui.authMode = "login"; ui.loginError = "تم إعداد الدخول مسبقاً. سجّل الدخول باسم المستخدم وكلمة السر."; }
   else if (res.status === 400) ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`;
   else ui.loginError = "تعذر إعداد الدخول الآن. حاول مرة أخرى.";
+  renderLogin();
+}
+
+function clearResetFromUrl() {
+  ui.resetToken = "";
+  ui.resetDone = false;
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("reset")) {
+      url.searchParams.delete("reset");
+      window.history.replaceState(null, "", url.pathname + (url.search || "") + url.hash);
+    }
+  } catch (error) { /* ignore */ }
+}
+function readResetTokenFromUrl() {
+  try { return new URL(window.location.href).searchParams.get("reset") || ""; }
+  catch (error) { return ""; }
+}
+async function sendForgot() {
+  const btn = document.querySelector('[data-action="forgot-send"]');
+  if (btn) { btn.disabled = true; btn.textContent = "جارٍ الإرسال…"; }
+  let res;
+  try { res = await authRequest("?forgot=1", {}); }
+  catch (error) { ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى."; renderLogin(); return; }
+  if (res.ok) { ui.forgotSent = true; ui.loginError = ""; renderLogin(); return; }
+  if (res.status === 503) ui.loginError = "إرسال بريد إعادة التعيين غير مهيأ بعد. تواصل مع المسؤول.";
+  else if (res.status === 429) {
+    const mins = res.data && res.data.retryAfter ? Math.ceil(res.data.retryAfter / 60) : 60;
+    ui.loginError = `طلبات كثيرة. حاول مرة أخرى بعد ${mins} دقيقة.`;
+  } else ui.loginError = "تعذر إرسال رابط إعادة التعيين الآن. حاول لاحقاً.";
+  renderLogin();
+}
+async function submitReset() {
+  const next = val("reset-pass");
+  const confirm = val("reset-pass2");
+  if (!next) return;
+  if (next.length < MIN_PASSWORD) { ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`; renderLogin(); return; }
+  if (next !== confirm) { ui.loginError = "كلمة السر وتأكيدها غير متطابقين."; renderLogin(); return; }
+  let res;
+  try { res = await authRequest("?reset=1", { token: ui.resetToken, newPassword: next }); }
+  catch (error) { ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى."; renderLogin(); return; }
+  if (res.ok) {
+    clearSession();
+    ui.resetDone = true;
+    ui.loginError = "";
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("reset");
+      window.history.replaceState(null, "", url.pathname + (url.search || "") + url.hash);
+    } catch (error) { /* ignore */ }
+    ui.resetToken = "";
+    renderLogin();
+    return;
+  }
+  if (res.status === 400 && res.data && res.data.error === "invalid-token") ui.loginError = "الرابط غير صالح أو انتهت صلاحيته. اطلب رابطاً جديداً من «نسيت كلمة السر؟».";
+  else if (res.status === 400) ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`;
+  else ui.loginError = "تعذر تغيير كلمة السر الآن. حاول مرة أخرى.";
   renderLogin();
 }
 async function logout() {
@@ -1335,7 +1483,8 @@ function onClick(event) {
   if (!el) return;
   const action = el.dataset.action;
   const id = el.dataset.id;
-  if (action === "nav") { ui.screen = el.dataset.screen; ui.alertsOpen = false; render(); return; }
+  if (action === "nav") { ui.screen = el.dataset.screen; ui.alertsOpen = false; render(); manageStockTimer(); return; }
+  if (action === "stock-reload") { reloadStockFrame(); return; }
   if (action === "sync-info") {
     const pop = document.getElementById("sync-pop");
     ui.syncOpen = !ui.syncOpen;
@@ -1438,7 +1587,15 @@ function onClick(event) {
     askConfirm("تسجيل خروج", "سيتم تسجيل الخروج من هذا الجهاز. تبقى البيانات المحفوظة على الجهاز، والمزامنة تتوقف حتى تسجّل الدخول مرة أخرى.").then((ok) => { if (ok) logout(); });
     return;
   }
-  if (action === "goto-login" || action === "retry-status") { ui.loginError = ""; showGate(); return; }
+  if (action === "goto-login" || action === "retry-status" || action === "back-login") {
+    ui.loginError = "";
+    ui.forgotSent = false;
+    if (ui.resetToken || ui.resetDone) clearResetFromUrl();
+    showGate();
+    return;
+  }
+  if (action === "forgot") { ui.loginError = ""; ui.forgotSent = false; ui.authMode = "forgot"; renderLogin(); return; }
+  if (action === "forgot-send") { sendForgot(); return; }
   if (action === "keep-mine") { keepMine(); return; }
   if (action === "take-server") { takeServer(); return; }
   if (action === "conflict-later") { ui.conflictOpen = false; renderModal(); return; }
@@ -1663,6 +1820,7 @@ function onSubmit(event) {
   if (form.id === "deal-form") { event.preventDefault(); saveDeal(); return; }
   if (form.id === "prospect-form") { event.preventDefault(); saveProspect(); return; }
   if (form.id === "setup-form") { event.preventDefault(); submitSetup(); return; }
+  if (form.id === "reset-form") { event.preventDefault(); submitReset(); return; }
   if (form.id === "change-pass-form") { event.preventDefault(); submitChangePassword(); return; }
   if (form.dataset.addList) {
     event.preventDefault();
@@ -1706,7 +1864,8 @@ function boot() {
     syncMeta = { lastSyncedAt: null, etag: null, pending: false, seededUnmodified: true };
     saveCache();
   }
-  if (!sessionToken()) { showGate(); return; }
+  ui.resetToken = readResetTokenFromUrl();
+  if (ui.resetToken || !sessionToken()) { showGate(); return; }
   enterApp();
 }
 

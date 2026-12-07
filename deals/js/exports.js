@@ -54,8 +54,8 @@ function xlAddTable(wb, name, columns, rows, day, subtitle) {
   titleRow.getCell(1).font = { bold: true, size: 15, color: { argb: XL_ORANGE } };
   titleRow.getCell(1).alignment = { horizontal: "right", vertical: "middle" };
 
-  // صف فرعي: التاريخ و WR - ME
-  const sub = ws.addRow([(subtitle ? subtitle + " · " : "") + "تاريخ التصدير: " + day + " · WR - ME"]);
+  // صف فرعي: التاريخ و WR - MA
+  const sub = ws.addRow([(subtitle ? subtitle + " · " : "") + "تاريخ التصدير: " + day + " · WR - MA"]);
   ws.mergeCells("A2:" + last + "2");
   sub.getCell(1).font = { size: 10, color: { argb: "FF5C564F" } };
   sub.getCell(1).alignment = { horizontal: "right" };
@@ -129,7 +129,7 @@ function buildProfessionalWorkbook(state, day, options) {
   const lists = state.lists;
   const opts = options || {};
   const wb = new Excel.Workbook();
-  wb.creator = "JuffaliTrucks — WR - ME";
+  wb.creator = "JuffaliTrucks — WR - MA";
   wb.created = new Date();
 
   const deals = (opts.deals || state.deals).slice();
@@ -339,7 +339,7 @@ async function downloadProfessionalWorkbook(state, day, options) {
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "Juffali-Deals-WR-ME-" + day + ".xlsx";
+  link.download = "Juffali-Deals-WR-MA-" + day + ".xlsx";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 2000);
 }
