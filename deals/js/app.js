@@ -1,11 +1,12 @@
-/* واجهة متابعة الديلات. تعمل من المتصفح مباشرة، وتزامن مع السيرفر إن وُجد الرمز. */
+/* واجهة متابعة الديلات. تعمل من المتصفح مباشرة، وتزامن مع السيرفر بعد تسجيل الدخول بالبريد الإلكتروني وكلمة السر. */
 
 /* خادم المزامنة (مخفي). الواجهة نفسها مستضافة على GitHub Pages. */
 const SYNC_API = "https://juffali-deals-me.netlify.app/.netlify/functions/state";
 
 const CACHE_KEY = "juffali.me.cache.v1";
-const PASS_KEY = "juffali.me.passcode";
-const SKIP_KEY = "juffali.skip";
+const SESSION_KEY = "juffali.me.session";
+const MIN_PASSWORD = 6;
+const MSG_BAD_LOGIN = "البريد أو كلمة السر غير صحيحة";
 const NOTIFY_KEY = "juffali.me.notified";
 
 const ui = {
@@ -33,7 +34,7 @@ const ui = {
   formErrors: [],
   adding: null,
   loginError: "",
-  pendingPass: "",
+  authMode: "loading",
 };
 
 let state = null;
@@ -99,8 +100,51 @@ function filters() {
 function shownDeals() {
   return visibleDeals(state.deals, state.lists, filters(), todayISO());
 }
-function passcode() {
-  return localStorage.getItem(PASS_KEY) || "";
+function sessionToken() {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return "";
+    const parsed = JSON.parse(raw);
+    if (!parsed || !parsed.token) return "";
+    if (parsed.expiresAt && Date.now() > Number(parsed.expiresAt)) { localStorage.removeItem(SESSION_KEY); return ""; }
+    return parsed.token;
+  } catch (error) { return ""; }
+}
+function saveSession(token, expiresAt) {
+  if (!token) return;
+  localStorage.setItem(SESSION_KEY, JSON.stringify({ token: token, expiresAt: expiresAt || null }));
+}
+function clearSession() {
+  localStorage.removeItem(SESSION_KEY);
+  localStorage.removeItem("juffali.me.passcode");
+}
+async function authRequest(query, body, token) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const headers = { "content-type": "application/json" };
+    if (token) headers["x-session-token"] = token;
+    const res = await fetch(SYNC_API + query, { method: "POST", headers: headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal, cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data: data };
+  } finally { clearTimeout(timer); }
+}
+async function fetchAuthStatus() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch(SYNC_API + "?status=1", { method: "GET", signal: ctrl.signal, cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || typeof data.configured !== "boolean") return null;
+    return data.configured;
+  } catch (error) { return null; }
+  finally { clearTimeout(timer); }
+}
+function sessionEnded() {
+  if (!sessionToken() && ui.gate === "login") return;
+  clearSession();
+  if (ui.gate === "app") { ui.gate = "login"; ui.loginError = "انتهت الجلسة. سجّل الدخول مرة أخرى."; }
+  showGate();
 }
 
 function loadCache() {
@@ -142,7 +186,7 @@ function persist(options) {
 }
 
 function schedulePush() {
-  if (ui.conflict || !passcode()) return;
+  if (ui.conflict || !sessionToken()) return;
   clearTimeout(pushTimer);
   pushTimer = setTimeout(() => { push(); }, 700);
 }
@@ -152,7 +196,7 @@ async function api(method, body, options) {
   try {
     const res = await fetch(SYNC_API + (options && options.seed ? "?seed=1" : ""), {
       method: method,
-      headers: { "content-type": "application/json", "x-app-passcode": passcode() },
+      headers: { "content-type": "application/json", "x-session-token": sessionToken() },
       body: body ? JSON.stringify(body) : undefined,
       signal: ctrl.signal,
       cache: "no-store",
@@ -169,7 +213,8 @@ function setSync(status, error) {
   updateSyncPill();
 }
 async function syncNow() {
-  if (!passcode()) { setSync("local", ""); return; }
+  if (ui.gate !== "app") return;
+  if (!sessionToken()) { setSync("local", ""); return; }
   setSync("syncing");
   let res;
   try { res = await api("GET"); }
@@ -177,7 +222,7 @@ async function syncNow() {
   await handleGet(res);
 }
 async function handleGet(res) {
-  if (res.status === 401) { setSync("auth", "الرمز مرفوض"); return; }
+  if (res.status === 401) { sessionEnded(); return; }
   if (!res.ok) {
     setSync("offline", res.status === 503 ? "المزامنة غير مهيأة (APP_PASSCODE)" : "تعذرت المزامنة");
     return;
@@ -216,7 +261,7 @@ function applyRemote(payload) {
   if (up.changed) schedulePush();
 }
 async function push(baseOverride) {
-  if (!passcode()) return;
+  if (!sessionToken()) return;
   if (ui.conflict && baseOverride === undefined) return;
   const gen = editGen;
   setSync("saving");
@@ -225,7 +270,7 @@ async function push(baseOverride) {
   try { res = await api("PUT", { state: state, baseUpdatedAt: base }); }
   catch (error) { setSync("offline", "غير متصل — البيانات على هذا الجهاز"); return; }
   if (res.status === 409) { enterConflict(res.data); return; }
-  if (res.status === 401) { setSync("auth", "الرمز مرفوض"); return; }
+  if (res.status === 401) { sessionEnded(); return; }
   if (!res.ok) { setSync("offline", "تعذر حفظ النسخة السحابية"); return; }
   syncMeta.lastSyncedAt = res.data.updatedAt;
   syncMeta.etag = res.data.etag || null;
@@ -280,7 +325,7 @@ function maybeNotify() {
 function updateSyncPill() {
   const el = document.getElementById("sync-pill");
   if (!el) return;
-  const labels = { synced: "متزامن", saving: "جاري الحفظ", syncing: "جاري المزامنة", offline: "غير متصل", conflict: "تعارض", local: "على الجهاز", auth: "الرمز مرفوض" };
+  const labels = { synced: "متزامن", saving: "جاري الحفظ", syncing: "جاري المزامنة", offline: "غير متصل", conflict: "تعارض", local: "على الجهاز", auth: "يلزم تسجيل الدخول" };
   el.className = "sync " + (ui.sync === "synced" ? "ok" : (ui.sync === "conflict" || ui.sync === "auth" ? "bad" : "warn"));
   el.innerHTML = "<i></i><span>" + esc(labels[ui.sync] || "على الجهاز") + "</span>";
 }
@@ -305,6 +350,7 @@ function shellHtml() {
       <div class="top-tools">
         <button class="sync" id="sync-pill" data-action="sync-info" type="button"></button>
         <button class="iconbtn" data-action="toggle-alerts" type="button">تنبيهات <span class="badge" id="bell-count" hidden>0</span></button>
+        ${sessionToken() ? `<button class="iconbtn" data-action="logout" type="button">تسجيل خروج</button>` : ""}
       </div>
     </header>
     <div id="sync-pop" class="pop" hidden></div>
@@ -645,8 +691,15 @@ function dataEditor() {
     <p><button class="btn" type="button" data-action="restore-defaults">استعادة العناصر الافتراضية المحذوفة</button></p>
     <p><button class="btn danger" type="button" data-action="reset-seed">إعادة ضبط الديلات إلى بيانات البداية</button></p>
     <p class="muted">يعيد ديلات الستوك وبريد الشركة، ويعيد القوائم الافتراضية المحذوفة. الأسماء التي عدّلتها تبقى.</p>
-    <form id="pass-form" class="add-row"><input id="new-pass" type="password" placeholder="رمز المزامنة" autocomplete="current-password"><button class="btn primary">حفظ الرمز ومزامنة</button></form>
-    <p><button class="btn" type="button" data-action="forget-pass">نسيان الرمز على هذا الجهاز</button></p>
+    <h2>تسجيل الدخول</h2>
+    <p class="muted">${sessionToken() ? "أنت مسجّل الدخول على هذا الجهاز." : "لست مسجّل الدخول على هذا الجهاز."}</p>
+    <form id="change-pass-form" class="login-inline">
+      <label class="field"><span>كلمة السر الحالية</span><input id="cp-current" type="password" autocomplete="current-password" required></label>
+      <label class="field"><span>كلمة السر الجديدة</span><input id="cp-new" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+      <label class="field"><span>تأكيد كلمة السر الجديدة</span><input id="cp-new2" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+      <p><button class="btn primary" type="submit">تغيير كلمة السر</button></p>
+    </form>
+    <p>${sessionToken() ? `<button class="btn" type="button" data-action="logout">تسجيل خروج</button>` : `<button class="btn primary" type="button" data-action="goto-login">تسجيل الدخول</button>`}</p>
     <input id="import-file" type="file" accept="application/json" hidden>`;
 }
 
@@ -1068,12 +1121,12 @@ function importJsonFile(file) {
   reader.readAsText(file);
 }
 async function resetSeed() {
-  if (!passcode()) { toast("أدخل رمز المزامنة أولاً لجلب بيانات البداية من السيرفر"); return; }
+  if (!sessionToken()) { toast("سجّل الدخول أولاً لجلب بيانات البداية من السيرفر"); return; }
   let res;
   try { res = await api("GET", null, { seed: true }); }
   catch (error) { toast("تعذر الاتصال بالسيرفر لجلب بيانات البداية"); return; }
   if (!res.ok || !res.data || !res.data.state) {
-    toast(res.status === 401 ? "الرمز غير صحيح" : "تعذر جلب بيانات البداية من السيرفر");
+    toast(res.status === 401 ? "انتهت الجلسة. سجّل الدخول مرة أخرى." : "تعذر جلب بيانات البداية من السيرفر");
     return;
   }
   const seed = res.data.state;
@@ -1089,59 +1142,146 @@ async function resetSeed() {
 }
 
 function loginHtml() {
-  return `<div class="login"><form class="login-card" id="login-form">
-    <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
+  const head = `<div class="wordmark"><span class="en">JuffaliTrucks</span></div>
     <h1>متابعة الديلات</h1>
-    <p class="muted">محمد الصمادي · WR-ME · جدة. الرمز يحمي المزامنة بين الجوال واللاب توب ويُحفظ على هذا الجهاز.</p>
-    <label class="field"><span>رمز المزامنة</span><input id="passcode" type="password" autocomplete="current-password" required></label>
-    <p id="login-error" class="errors" ${ui.loginError ? "" : "hidden"}>${esc(ui.loginError)}</p>
-    <div class="inline"><button class="btn primary" type="submit">دخول</button><button class="btn" type="button" data-action="skip-offline">المتابعة على هذا الجهاز</button></div>
-    ${ui.pendingPass ? `<p><button class="btn" type="button" data-action="save-pass-offline">حفظ الرمز والمتابعة بدون اتصال</button></p>` : ""}
+    <p class="muted">محمد الصمادي · WR-ME · جدة</p>`;
+  const error = `<p id="login-error" class="errors" ${ui.loginError ? "" : "hidden"}>${esc(ui.loginError)}</p>`;
+  if (ui.authMode === "loading") {
+    return `<div class="login"><div class="login-card">${head}<p class="muted">جارٍ التحقق…</p></div></div>`;
+  }
+  if (ui.authMode === "offline") {
+    return `<div class="login"><div class="login-card">${head}
+    <p class="errors">تعذر الاتصال بالسيرفر للتحقق من تسجيل الدخول.</p>
+    <div class="inline"><button class="btn primary" type="button" data-action="retry-status">إعادة المحاولة</button></div>
+  </div></div>`;
+  }
+  if (ui.authMode === "setup") {
+    return `<div class="login"><form class="login-card" id="setup-form" autocomplete="on">
+    ${head}
+    <h2 class="login-sub">إعداد الدخول لأول مرة</h2>
+    <p class="muted">أدخل البريد الإلكتروني للشركة واختر كلمة سر جديدة. تُحفظ على السيرفر مشفّرة، وتستخدمها بعدها لتسجيل الدخول من أي جهاز.</p>
+    <label class="field"><span>البريد الإلكتروني</span><input id="setup-email" type="email" inputmode="email" autocomplete="username" dir="ltr" required></label>
+    <label class="field"><span>كلمة السر الجديدة</span><input id="setup-pass" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+    <label class="field"><span>تأكيد كلمة السر</span><input id="setup-pass2" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
+    <p class="muted">كلمة السر ${MIN_PASSWORD} أحرف على الأقل.</p>
+    ${error}
+    <div class="inline"><button class="btn primary" type="submit">حفظ ودخول</button></div>
+  </form></div>`;
+  }
+  return `<div class="login"><form class="login-card" id="login-form" autocomplete="on">
+    ${head}
+    <label class="field"><span>البريد الإلكتروني</span><input id="login-email" type="email" inputmode="email" autocomplete="username" dir="ltr" required></label>
+    <label class="field"><span>كلمة السر</span><input id="login-pass" type="password" autocomplete="current-password" required></label>
+    ${error}
+    <div class="inline"><button class="btn primary" type="submit">تسجيل الدخول</button></div>
   </form></div>`;
 }
 function renderLogin() {
   ui.gate = "login";
   document.getElementById("app").innerHTML = loginHtml();
 }
-async function submitLogin(pass, allowOffline) {
-  const value = pass || (document.getElementById("passcode") || {}).value || "";
-  if (!value) return;
-  localStorage.setItem(PASS_KEY, value);
-  let res = null;
-  try { res = await api("GET"); }
-  catch (error) {
-    if (allowOffline) { enterApp(); return; }
-    localStorage.removeItem(PASS_KEY);
-    ui.pendingPass = value;
-    ui.loginError = "تعذر الاتصال. يمكنك حفظ الرمز والمتابعة، والمزامنة تتم عند عودة الشبكة.";
-    renderLogin();
-    return;
-  }
-  if (res.status === 401) {
-    localStorage.removeItem(PASS_KEY);
-    ui.loginError = "الرمز غير صحيح";
-    ui.pendingPass = "";
-    renderLogin();
-    return;
-  }
-  if (res.status === 503 && !allowOffline) {
-    localStorage.removeItem(PASS_KEY);
-    ui.pendingPass = value;
-    ui.loginError = "المزامنة غير مهيأة على السيرفر. يمكنك المتابعة على هذا الجهاز.";
-    renderLogin();
-    return;
-  }
+async function showGate() {
+  ui.gate = "login";
+  const savedError = ui.loginError || "";
+  ui.authMode = "loading";
+  renderLogin();
+  const configured = await fetchAuthStatus();
+  ui.authMode = configured === null ? "offline" : (configured ? "login" : "setup");
+  ui.loginError = savedError;
+  renderLogin();
+}
+async function afterLogin(token, expiresAt) {
+  saveSession(token, expiresAt);
   ui.loginError = "";
-  ui.pendingPass = "";
+  sessionStorage.removeItem("juffali.skip");
   enterApp();
-  if (res.ok) await handleGet(res);
+  await syncNow();
+}
+function val(id) {
+  const el = document.getElementById(id);
+  return el ? String(el.value || "") : "";
+}
+function lockMessage(data) {
+  const mins = data && data.retryAfter ? Math.ceil(data.retryAfter / 60) : 5;
+  return `محاولات كثيرة خاطئة. حاول مرة أخرى بعد ${mins} دقائق.`;
+}
+async function submitLogin() {
+  const email = val("login-email").trim();
+  const password = val("login-pass");
+  if (!email || !password) return;
+  const btn = document.querySelector("#login-form button[type=submit]");
+  if (btn) { btn.disabled = true; btn.textContent = "جارٍ الدخول…"; }
+  let res;
+  try { res = await authRequest("?login=1", { email: email, password: password }); }
+  catch (error) {
+    ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى.";
+    renderLogin();
+    return;
+  }
+  if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt); return; }
+  if (res.status === 409 && res.data && res.data.error === "not-configured") { ui.authMode = "setup"; ui.loginError = ""; }
+  else if (res.status === 429) ui.loginError = lockMessage(res.data);
+  else if (res.status === 401) ui.loginError = MSG_BAD_LOGIN;
+  else ui.loginError = "تعذر تسجيل الدخول الآن. حاول مرة أخرى.";
+  renderLogin();
+}
+async function submitSetup() {
+  const email = val("setup-email").trim();
+  const password = val("setup-pass");
+  const confirm = val("setup-pass2");
+  if (!email || !password) return;
+  if (password.length < MIN_PASSWORD) { ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`; renderLogin(); return; }
+  if (password !== confirm) { ui.loginError = "كلمة السر وتأكيدها غير متطابقين."; renderLogin(); return; }
+  let res;
+  try { res = await authRequest("?setup=1", { email: email, password: password }); }
+  catch (error) {
+    ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى.";
+    renderLogin();
+    return;
+  }
+  if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt); return; }
+  if (res.status === 403) ui.loginError = "هذا البريد الإلكتروني غير مسموح له بإعداد الدخول. استخدم البريد الإلكتروني للشركة.";
+  else if (res.status === 409) { ui.authMode = "login"; ui.loginError = "تم إعداد الدخول مسبقاً. سجّل الدخول بالبريد الإلكتروني وكلمة السر."; }
+  else if (res.status === 400) ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`;
+  else ui.loginError = "تعذر إعداد الدخول الآن. حاول مرة أخرى.";
+  renderLogin();
+}
+async function logout() {
+  const token = sessionToken();
+  clearSession();
+  if (token) { try { await authRequest("?logout=1", null, token); } catch (error) { /* offline */ } }
+  ui.loginError = "";
+  showGate();
+}
+async function submitChangePassword() {
+  const current = val("cp-current");
+  const next = val("cp-new");
+  const confirm = val("cp-new2");
+  if (!current || !next) { toast("أدخل كلمة السر الحالية والجديدة"); return; }
+  if (next.length < MIN_PASSWORD) { toast(`كلمة السر الجديدة يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل`); return; }
+  if (next !== confirm) { toast("كلمة السر الجديدة وتأكيدها غير متطابقين"); return; }
+  let res;
+  try { res = await authRequest("?change=1", { currentPassword: current, newPassword: next }, sessionToken()); }
+  catch (error) { toast("تعذر الاتصال بالسيرفر"); return; }
+  if (res.ok && res.data && res.data.token) {
+    saveSession(res.data.token, res.data.expiresAt);
+    const form = document.getElementById("change-pass-form");
+    if (form) form.reset();
+    toast("تم تغيير كلمة السر");
+    return;
+  }
+  if (res.status === 401) { toast("كلمة السر الحالية غير صحيحة"); return; }
+  if (res.status === 429) { toast(lockMessage(res.data)); return; }
+  if (res.status === 400) { toast(`كلمة السر الجديدة يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل`); return; }
+  if (res.status === 409) { toast("لم يتم إعداد الدخول بعد"); return; }
+  toast("تعذر تغيير كلمة السر الآن");
 }
 function enterApp() {
   ui.gate = "app";
   document.getElementById("app").innerHTML = shellHtml();
   render();
   maybeNotify();
-  if (passcode()) syncNow();
+  if (sessionToken()) syncNow();
 }
 function openDeal(id) {
   ui.panel = { type: "deal-view", id: id };
@@ -1294,20 +1434,11 @@ function onClick(event) {
     askConfirm("إعادة ضبط البيانات", "تُستبدل الديلات والمحتملين بنسخة البداية (ستوك 3 ديسمبر وبريد الشركة). القوائم التي أضفتها تبقى، والمحذوف الافتراضي يعود.").then((ok) => { if (ok) resetSeed(); });
     return;
   }
-  if (action === "forget-pass") {
-    localStorage.removeItem(PASS_KEY);
-    sessionStorage.setItem(SKIP_KEY, "1");
-    setSync("local", "على الجهاز فقط");
-    toast("أُزيل الرمز. البيانات ما زالت على هذا الجهاز.");
+  if (action === "logout") {
+    askConfirm("تسجيل خروج", "سيتم تسجيل الخروج من هذا الجهاز. تبقى البيانات المحفوظة على الجهاز، والمزامنة تتوقف حتى تسجّل الدخول مرة أخرى.").then((ok) => { if (ok) logout(); });
     return;
   }
-  if (action === "skip-offline") { sessionStorage.setItem(SKIP_KEY, "1"); enterApp(); return; }
-  if (action === "save-pass-offline") {
-    if (ui.pendingPass) localStorage.setItem(PASS_KEY, ui.pendingPass);
-    sessionStorage.setItem(SKIP_KEY, "1");
-    enterApp();
-    return;
-  }
+  if (action === "goto-login" || action === "retry-status") { ui.loginError = ""; showGate(); return; }
   if (action === "keep-mine") { keepMine(); return; }
   if (action === "take-server") { takeServer(); return; }
   if (action === "conflict-later") { ui.conflictOpen = false; renderModal(); return; }
@@ -1531,16 +1662,8 @@ function onSubmit(event) {
   if (form.id === "login-form") { event.preventDefault(); submitLogin(); return; }
   if (form.id === "deal-form") { event.preventDefault(); saveDeal(); return; }
   if (form.id === "prospect-form") { event.preventDefault(); saveProspect(); return; }
-  if (form.id === "pass-form") {
-    event.preventDefault();
-    const value = document.getElementById("new-pass").value;
-    if (!value) return;
-    localStorage.setItem(PASS_KEY, value);
-    sessionStorage.removeItem(SKIP_KEY);
-    toast("حُفظ الرمز");
-    syncNow();
-    return;
-  }
+  if (form.id === "setup-form") { event.preventDefault(); submitSetup(); return; }
+  if (form.id === "change-pass-form") { event.preventDefault(); submitChangePassword(); return; }
   if (form.dataset.addList) {
     event.preventDefault();
     const data = new FormData(form);
@@ -1578,12 +1701,12 @@ function boot() {
     return;
   }
   if (!had) {
-    // بيانات البداية لا توجد في الملفات العامة؛ تصل من السيرفر بعد الرمز الصحيح.
+    // بيانات البداية لا توجد في الملفات العامة؛ تصل من السيرفر بعد تسجيل الدخول.
     state = upgrade(buildSeedState()).state;
     syncMeta = { lastSyncedAt: null, etag: null, pending: false, seededUnmodified: true };
     saveCache();
   }
-  if (!passcode() && !sessionStorage.getItem(SKIP_KEY)) { renderLogin(); return; }
+  if (!sessionToken()) { showGate(); return; }
   enterApp();
 }
 
