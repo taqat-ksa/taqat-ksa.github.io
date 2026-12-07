@@ -126,7 +126,7 @@
 (function () {
   var D = document, a = D.getElementById("bgm"), btn = D.getElementById("music-btn");
   if (!a || !btn) return;
-  var TARGET = 0.25, KEY = "taqat-music", POS = "taqat-music-pos";
+  var TARGET = 0.1, KEY = "taqat-music", POS = "taqat-music-pos";
   var pref = null, started = false, fadeTimer = null, ducked = false;
   try { pref = localStorage.getItem(KEY); } catch (e) {}
   function save(v) { pref = v; try { localStorage.setItem(KEY, v); } catch (e) {} }
