@@ -298,7 +298,7 @@ function shellHtml() {
   return `
     <header class="top">
       <div class="brand">
-        <div class="wordmark"><span class="en">JuffaliTrucks</span><span class="sep">|</span>شاحنات الجفالي</div>
+        <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
         <div class="sub">محمد الصمادي · WR-ME · جدة</div>
       </div>
       <nav class="topnav">${nav}</nav>
@@ -533,7 +533,7 @@ function reportHtml() {
       <div class="inline"><button class="btn primary" type="button" data-action="print-report">تصدير PDF</button><button class="btn" type="button" data-action="export-report">تصدير Excel</button></div></div>
     <article class="paper report" id="report-paper">
       <header class="report-head">
-        <div class="wordmark"><span class="en">JuffaliTrucks</span><span class="sep">|</span>شاحنات الجفالي</div>
+        <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
         <div class="report-meta">
           <h1>تقرير المدير — متابعة الديلات والتوقع</h1>
           <p>البائع: <strong>WR - ME</strong> · جدة · التاريخ: ${esc(formatDate(model.day))}</p>
@@ -561,7 +561,7 @@ function reportHtml() {
           <div class="table-wrap"><table class="rt"><thead><tr><th>الاحتمال</th><th>العدد</th><th>القيمة</th><th>المرجحة</th></tr></thead><tbody>${probRows}</tbody></table></div>
         </div>
       </div>
-      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks | شاحنات الجفالي · WR - ME</span></footer>
+      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · WR - ME</span></footer>
     </article>`;
 }
 
@@ -1090,7 +1090,7 @@ async function resetSeed() {
 
 function loginHtml() {
   return `<div class="login"><form class="login-card" id="login-form">
-    <div class="wordmark"><span class="en">JuffaliTrucks</span><span class="sep">|</span>شاحنات الجفالي</div>
+    <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
     <h1>متابعة الديلات</h1>
     <p class="muted">محمد الصمادي · WR-ME · جدة. الرمز يحمي المزامنة بين الجوال واللاب توب ويُحفظ على هذا الجهاز.</p>
     <label class="field"><span>رمز المزامنة</span><input id="passcode" type="password" autocomplete="current-password" required></label>

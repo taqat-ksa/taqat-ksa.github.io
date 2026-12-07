@@ -4,7 +4,7 @@ const XL_ORANGE = "FFEE7203";
 const XL_DARK = "FF030304";
 const XL_ZEBRA = "FFF6F1EB";
 const XL_LINE = "FFD9D0C6";
-const XL_TITLE = "JuffaliTrucks | شاحنات الجفالي — متابعة الديلات";
+const XL_TITLE = "JuffaliTrucks — متابعة الديلات";
 
 function xlBorder() {
   const side = { style: "thin", color: { argb: XL_LINE } };
