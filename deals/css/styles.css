@@ -441,7 +441,17 @@ tr.click:hover { background: var(--surface-2); }
   .report .table-wrap { overflow: visible !important; }
 }
 
-/* شاشة تسجيل الدخول (البريد الإلكتروني + كلمة السر) */
+/* شاشة تسجيل الدخول (اسم المستخدم + كلمة السر) */
 .login-card .login-sub { margin: 4px 0 8px; font-size: 1.05rem; color: var(--orange, #ee7203); }
 .login-card .field input[dir="ltr"] { text-align: left; }
 .login-inline .field { display: block; margin-bottom: 8px; max-width: 420px; }
+.forgot-line { margin: 12px 0 0; text-align: center; }
+.linkbtn { background: none; border: 0; color: var(--orange, #ee7203); font: inherit; cursor: pointer; text-decoration: underline; padding: 4px 6px; }
+
+/* تبويب الستوك — شيت SharePoint داخل iframe */
+.stock-head { align-items: flex-end; }
+.stock-updated { white-space: nowrap; }
+.stock-note { margin: 4px 0 10px; font-size: 0.9rem; }
+.stock-frame-wrap { border: 1px solid #26262a; border-top: 3px solid var(--orange, #ee7203); border-radius: 10px; overflow: hidden; background: #0c0c0e; }
+.stock-frame { display: block; width: 100%; height: calc(100vh - 250px); min-height: 520px; border: 0; background: #fff; }
+@media (max-width: 760px) { .stock-frame { height: calc(100vh - 300px); min-height: 420px; } }
