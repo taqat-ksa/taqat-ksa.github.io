@@ -121,3 +121,83 @@
 
   applyLang(lang);
 })();
+
+/* ---------- background music ---------- */
+(function () {
+  var D = document, a = D.getElementById("bgm"), btn = D.getElementById("music-btn");
+  if (!a || !btn) return;
+  var TARGET = 0.25, KEY = "taqat-music", POS = "taqat-music-pos";
+  var pref = null, started = false, fadeTimer = null, ducked = false;
+  try { pref = localStorage.getItem(KEY); } catch (e) {}
+  function save(v) { pref = v; try { localStorage.setItem(KEY, v); } catch (e) {} }
+  function label() {
+    var I = window.I18N, l = D.documentElement.lang === "en" ? "en" : "ar";
+    var k = a.paused ? "mus_play" : "mus_pause";
+    var t = I && I[l] && I[l][k]; if (!t) return;
+    btn.setAttribute("aria-label", t); btn.setAttribute("title", t);
+    btn.setAttribute("aria-pressed", a.paused ? "false" : "true");
+    btn.classList.toggle("playing", !a.paused);
+  }
+  function fadeTo(v, ms, done) {
+    clearInterval(fadeTimer);
+    var from = a.volume, t0 = Date.now();
+    fadeTimer = setInterval(function () {
+      var p = Math.min(1, (Date.now() - t0) / ms);
+      a.volume = Math.max(0, Math.min(1, from + (v - from) * p));
+      if (p >= 1) { clearInterval(fadeTimer); if (done) done(); }
+    }, 50);
+  }
+  function restorePos() {
+    if (started) return; started = true;
+    try { var p = parseFloat(localStorage.getItem(POS)); if (p > 0 && isFinite(p)) a.currentTime = p % (a.duration || 1e9); } catch (e) {}
+  }
+  function play(fade) {
+    restorePos();
+    if (fade) a.volume = 0;
+    var pr = a.play();
+    if (pr && pr.then) pr.then(function () { if (fade) fadeTo(TARGET, 2500); else a.volume = TARGET; label(); })
+      .catch(function () { label(); });
+    else { a.volume = TARGET; label(); }
+  }
+  function pause() { clearInterval(fadeTimer); a.pause(); savePos(); label(); }
+  function savePos() { try { localStorage.setItem(POS, String(a.currentTime || 0)); } catch (e) {} }
+  a.volume = TARGET;
+
+  btn.addEventListener("click", function (e) {
+    e.stopPropagation();
+    if (a.paused) { save("on"); play(true); } else { save("off"); pause(); }
+  });
+
+  /* start on first visitor interaction unless they paused before */
+  var evs = ["pointerdown", "touchstart", "keydown", "wheel", "scroll"];
+  function first(e) {
+    if (e && e.target instanceof Node && btn.contains(e.target)) return; // button handles itself
+    evs.forEach(function (n) { window.removeEventListener(n, first, true); });
+    if (pref === "off" || !a.paused) return;
+    play(true);
+  }
+  if (pref !== "off") evs.forEach(function (n) { window.addEventListener(n, first, { capture: true, passive: true }); });
+
+  /* keep position across reloads */
+  setInterval(function () { if (!a.paused) savePos(); }, 3000);
+  window.addEventListener("pagehide", savePos);
+
+  /* duck when other media plays */
+  D.addEventListener("play", function (e) {
+    var m = e.target; if (m === a || !(m instanceof HTMLMediaElement)) return;
+    if (!a.paused) { ducked = true; fadeTo(0, 400, function () { a.pause(); label(); }); }
+  }, true);
+  D.addEventListener("pause", function (e) {
+    var m = e.target; if (m === a || !(m instanceof HTMLMediaElement)) return;
+    if (ducked && pref !== "off") { ducked = false; play(true); }
+  }, true);
+  D.addEventListener("ended", function (e) {
+    var m = e.target; if (m === a || !(m instanceof HTMLMediaElement)) return;
+    if (ducked && pref !== "off") { ducked = false; play(true); }
+  }, true);
+
+  /* language toggle updates labels without restarting audio */
+  var langBtn = D.getElementById("lang");
+  if (langBtn) langBtn.addEventListener("click", function () { setTimeout(label, 0); });
+  label();
+})();

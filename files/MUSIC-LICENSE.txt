@@ -1,0 +1,6 @@
+Background music: audio/bg.mp3
+Title: TAQAT Ambient (original composition)
+Duration: 120 seconds, seamless loop
+Source: Composed and rendered programmatically for TAQAT (numpy additive synthesis: soft piano, pads, light strings, circular reverb). Generator script: /workspace/taqat-site-work/music/compose.py
+Third-party source URL: none
+License: Original work owned by مؤسسة طاقات المطورة للمقاولات (TAQAT). No third-party samples, no vocals, no attribution required.
