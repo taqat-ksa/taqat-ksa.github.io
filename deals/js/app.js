@@ -394,12 +394,14 @@ function render(options) {
   bindDrag();
 }
 
-// شيت الستوك: يُعرض مباشرة من SharePoint داخل iframe — لا يُجلب ولا يُخزَّن أي شيء من الشيت في السيرفر.
+// شيت الستوك: يُعرض داخل الموقع (نسخة مرفوعة — يعمل دائماً) أو من SharePoint داخل iframe (يحتاج كوكيز مايكروسوفت).
 const STOCK_OPEN_URL = "https://eajbcomsa.sharepoint.com/:x:/r/sites/JCV/Shared%20Documents/Historical%20Reports/Juffali%20Trucks/Trucks%20Stock%20Sheet/Stock%20%20Sheet.xlsx?d=w08c06e92062c4b04bb5fb29f07654022&csf=1&web=1&e=3NiNJ8";
-const STOCK_EMBED_URL = STOCK_OPEN_URL.replace("web=1", "action=embedview&wdAllowInteractivity=True");
+const STOCK_EMBED_URL = STOCK_OPEN_URL.replace("web=1", "action=embedview&wdAllowInteractivity=True&wdHideGridlines=False");
 const STOCK_RELOAD_MS = 10 * 60 * 1000;
+const STOCK_BLANK_HINT_MS = 10 * 1000;
 let stockTimer = null;
 let stockLastReload = null;
+let stockHintTimer = null;
 function stockTimeLabel() {
   if (!stockLastReload) return "—";
   return new Date(stockLastReload).toLocaleTimeString("ar-SA-u-ca-gregory-nu-latn", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" });
@@ -409,12 +411,30 @@ function stockHtml() {
 }
 function stockLiveHtml() {
   return `<div class="stock-head"><div class="inline">
-      <button class="btn" type="button" data-action="stock-reload">تحديث الآن</button>
-      <a class="btn primary sx-newwin" href="${esc(STOCK_OPEN_URL)}" target="_blank" rel="noopener noreferrer">افتح في نافذة جديدة</a>
-      <span class="muted stock-updated">آخر تحديث: <span id="stock-updated">${esc(stockTimeLabel())}</span></span>
+      <a class="btn primary sx-newwin" href="${esc(STOCK_OPEN_URL)}" target="_blank" rel="noopener noreferrer">سجّل دخول مايكروسوفت</a>
+      <button class="btn" type="button" data-action="stock-reload">تحديث النافذة</button>
     </div></div>
-  <p class="muted stock-note">يظهر الشيت إذا كنت مسجّل دخول بحساب الشركة (Microsoft) على نفس المتصفح. إذا طلب الشيت تسجيل الدخول داخل الإطار فقد لا تسمح مايكروسوفت بذلك (سياسة منع التضمين على صفحة الدخول) — افتحه في نافذة جديدة وسجّل الدخول هناك، ثم ارجع وحدّث.</p>
   <div class="stock-frame-wrap"><iframe id="stock-frame" class="stock-frame" src="${esc(STOCK_EMBED_URL)}" title="شيت الستوك" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>`;
+}
+// بعد 10 ثوانٍ من تحميل النافذة نُظهر ملاحظة: إذا بقيت فارغة استخدم «عرض الشيت داخل الموقع» (لا يمكن قراءة محتوى iframe من موقع آخر).
+function armStockBlankHint() {
+  const frame = document.getElementById("stock-frame");
+  if (!frame) return;
+  const wrap = frame.parentElement;
+  const old = wrap && wrap.querySelector(".stock-blank-hint");
+  if (old) old.remove();
+  if (stockHintTimer) clearTimeout(stockHintTimer);
+  stockHintTimer = setTimeout(() => {
+    stockHintTimer = null;
+    const f = document.getElementById("stock-frame");
+    if (!f || !f.parentElement || f.parentElement.querySelector(".stock-blank-hint")) return;
+    const hint = document.createElement("div");
+    hint.className = "stock-blank-hint";
+    hint.innerHTML = `<span>إذا بقيت النافذة فارغة: اضغط «سجّل دخول مايكروسوفت» ثم «تحديث النافذة»، أو</span>
+      <button class="btn primary" type="button" data-sx="view" data-view="site">اعرض الشيت داخل الموقع</button>
+      <button class="btn" type="button" data-action="stock-hint-close" aria-label="إخفاء">×</button>`;
+    f.parentElement.appendChild(hint);
+  }, STOCK_BLANK_HINT_MS);
 }
 function reloadStockFrame() {
   const frame = document.getElementById("stock-frame");
@@ -423,17 +443,23 @@ function reloadStockFrame() {
   stockLastReload = Date.now();
   const label = document.getElementById("stock-updated");
   if (label) label.textContent = stockTimeLabel();
+  armStockBlankHint();
 }
 function manageStockTimer() {
-  const onStock = ui.gate === "app" && ui.screen === "stock";
+  // التحديث التلقائي كل 10 دقائق يعمل فقط إذا كانت نافذة SharePoint معروضة فعلاً.
+  const onStock = ui.gate === "app" && ui.screen === "stock" && !!document.getElementById("stock-frame");
   if (onStock && !stockTimer) {
-    if (!stockLastReload) stockLastReload = Date.now();
+    stockLastReload = Date.now();
+    const label = document.getElementById("stock-updated");
+    if (label) label.textContent = stockTimeLabel();
+    armStockBlankHint();
     stockTimer = setInterval(() => {
       if (ui.gate === "app" && ui.screen === "stock" && document.visibilityState === "visible") reloadStockFrame();
     }, STOCK_RELOAD_MS);
   } else if (!onStock && stockTimer) {
     clearInterval(stockTimer);
     stockTimer = null;
+    if (stockHintTimer) { clearTimeout(stockHintTimer); stockHintTimer = null; }
   }
 }
 function mainHtml() {
@@ -1494,7 +1520,13 @@ function onClick(event) {
     if (ui.screen === "stock" && !wasStock && window.StockUI) window.StockUI.onOpen();
     return;
   }
-  if (action === "stock-reload") { reloadStockFrame(); return; }
+  if (action === "stock-reload") {
+    // في «عرض الشيت داخل الموقع» (لا يوجد iframe): حدّث البيانات من السيرفر بدل إعادة تحميل نافذة غير موجودة.
+    if (document.getElementById("stock-frame")) reloadStockFrame();
+    else if (window.StockUI && typeof window.StockUI.onOpen === "function") window.StockUI.onOpen();
+    return;
+  }
+  if (action === "stock-hint-close") { const hint = el.closest(".stock-blank-hint"); if (hint) hint.remove(); return; }
   if (action === "sync-info") {
     const pop = document.getElementById("sync-pop");
     ui.syncOpen = !ui.syncOpen;

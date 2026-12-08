@@ -140,6 +140,90 @@
     return { rows: rows };
   }
 
+  // ---------- النسخة الخام للشيت (كل الأعمدة الأصلية كما هي في Excel) لعرض «الشيت داخل الموقع» ----------
+  function colNumber(letters) {
+    let n = 0;
+    for (const ch of letters) n = n * 26 + (ch.charCodeAt(0) - 64);
+    return n;
+  }
+  function pad2(n) { return (n < 10 ? "0" : "") + n; }
+  function rawCellText(value) {
+    if (value === null || value === undefined) return "";
+    if (value instanceof Date) return isNaN(value) ? "" : value.getUTCFullYear() + "-" + pad2(value.getUTCMonth() + 1) + "-" + pad2(value.getUTCDate());
+    if (typeof value === "number") return String(value);
+    if (typeof value === "string") return value.replace(/\r\n?/g, "\n").trim();
+    if (typeof value === "boolean") return value ? "TRUE" : "FALSE";
+    if (typeof value === "object") {
+      if (Array.isArray(value.richText)) return value.richText.map((part) => part.text || "").join("").replace(/\r\n?/g, "\n").trim();
+      if ("result" in value) return rawCellText(value.result);
+      if ("text" in value) return rawCellText(value.text);
+      if ("error" in value) return "";
+    }
+    return String(value);
+  }
+  const headerRowCache = new WeakMap();
+  function headerRowOf(ws) {
+    if (headerRowCache.has(ws)) return headerRowCache.get(ws);
+    let found = 0;
+    const limit = Math.min(ws.rowCount || 0, 10);
+    for (let r = 1; r <= limit && !found; r++) {
+      const row = ws.getRow(r);
+      row.eachCell({ includeEmpty: false }, (cell) => { if (rawCellText(cell.value).replace(/\s+/g, " ").trim().toUpperCase() === "VIN") found = r; });
+    }
+    headerRowCache.set(ws, found);
+    return found;
+  }
+  function rawSheet(ws) {
+    const merges = [];
+    const covered = new Set();
+    for (const ref of (ws.model && Array.isArray(ws.model.merges) ? ws.model.merges : [])) {
+      const m = /^\$?([A-Z]+)\$?(\d+):\$?([A-Z]+)\$?(\d+)$/.exec(String(ref));
+      if (!m) continue;
+      const c1 = colNumber(m[1]), r1 = Number(m[2]), c2 = colNumber(m[3]), r2 = Number(m[4]);
+      merges.push([r1, c1, r2, c2]);
+      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (r !== r1 || c !== c1) covered.add(r + ":" + c);
+    }
+    let lastRow = 0, lastCol = 0;
+    const grid = {};
+    ws.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      row.eachCell({ includeEmpty: false }, (cell, colNumber_) => {
+        if (covered.has(rowNumber + ":" + colNumber_)) return; // خلية داخل دمج: القيمة معروضة في أول خلية
+        const text = rawCellText(cell.value);
+        if (!text) return;
+        (grid[rowNumber] = grid[rowNumber] || {})[colNumber_] = text;
+        if (!headerRowOf(ws) || rowNumber >= headerRowOf(ws)) lastRow = Math.max(lastRow, rowNumber);
+        lastCol = Math.max(lastCol, colNumber_);
+      });
+    });
+    for (const [, , r2, c2] of merges) { if (r2 <= lastRow + 2) lastCol = Math.max(lastCol, Math.min(c2, lastCol)); }
+    const rows = [];
+    for (let r = 1; r <= lastRow; r++) {
+      const arr = [];
+      for (let c = 1; c <= lastCol; c++) arr.push((grid[r] && grid[r][c]) || "");
+      rows.push(arr);
+    }
+    let headerRow = 0;
+    for (let r = 1; r <= Math.min(rows.length, 10); r++) {
+      if (rows[r - 1].some((t) => t.replace(/\s+/g, " ").trim().toUpperCase() === "VIN")) { headerRow = r; break; }
+    }
+    const widths = [];
+    for (let c = 1; c <= lastCol; c++) {
+      const col = ws.getColumn(c);
+      const w = col && col.width ? col.width : 8.43;
+      widths.push(Math.round(Math.min(420, Math.max(34, w * 7 + 10))));
+    }
+    return { name: clean(ws.name), cols: lastCol, widths: widths, headerRow: headerRow, merges: merges.filter(([r1]) => r1 <= lastRow), rows: rows };
+  }
+  function extractRawWorkbook(workbook) {
+    const sheets = [];
+    workbook.eachSheet((ws) => {
+      if (ws.state && ws.state !== "visible") return;
+      const sheet = rawSheet(ws);
+      if (sheet.rows.length && sheet.cols) sheets.push(sheet);
+    });
+    return { v: 1, sheets: sheets };
+  }
+
   function worksheetMatrix(ws) {
     const matrix = [];
     ws.eachRow({ includeEmpty: true }, (row, rowNumber) => {
@@ -164,7 +248,7 @@
     return { rows: all, tabs: tabs };
   }
 
-  const api = { MY_CODE, parseWorkbook, parseSheetRows, salespersonFrom, customerFromBooking, statusFrom, cellText };
+  const api = { MY_CODE, parseWorkbook, extractRawWorkbook, parseSheetRows, salespersonFrom, customerFromBooking, statusFrom, cellText };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.StockParse = api;
 })(typeof window !== "undefined" ? window : globalThis);

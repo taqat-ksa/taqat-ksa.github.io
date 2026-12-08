@@ -22,7 +22,10 @@
     cf: { type: "", from: "", to: "", mine: false, limit: 300 },
     lastAuto: 0,
     up: { busy: false, result: "", error: "" },
+    raw: null, rawLoaded: false,
+    view: "site", sheet: 0, gq: "",
   };
+  const RAW_DB = "juffali.stock.raw";
   let msalApp = null;
 
   const e = (v) => (typeof esc === "function" ? esc(v) : String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])));
@@ -160,7 +163,7 @@
     paintStatus();
     try {
       const res = await serverStock("GET");
-      if (res.ok) { S.data = res.data; S.loadError = ""; S.lastLoad = Date.now(); }
+      if (res.ok) { S.data = res.data; S.loadError = ""; S.lastLoad = Date.now(); await adoptServerRaw(res.data); }
       else if (res.status === 401) S.loadError = "انتهت جلسة الموقع. سجّل الدخول مرة أخرى.";
       else S.loadError = "تعذر جلب بيانات الستوك من السيرفر.";
     } catch (error) { S.loadError = "غير متصل — تعذر جلب بيانات الستوك."; }
@@ -187,8 +190,10 @@
         await wb.xlsx.load(buffer);
         const parsed = StockParse.parseWorkbook(wb);
         if (!parsed.rows.length) throw { kind: "parse" };
-        const res = await serverStock("POST", { rows: parsed.rows, sourceModified: sourceModified, sourceName: item.name || "" });
+        const rawGrid = extractRawSafe(wb);
+        const res = await serverStock("POST", Object.assign({ rows: parsed.rows, sourceModified: sourceModified, sourceName: item.name || "" }, rawGrid ? { raw: rawGrid } : {}));
         if (!res.ok) throw { kind: "server", status: res.status };
+        if (!(res.data && res.data.skipped === "stale")) await saveRawFromWorkbook(wb, { sourceModified: sourceModified, sourceName: item.name || "", serverUpdatedAt: (res.data && res.data.updatedAt) || "" });
         localStorage.setItem(ETAG_KEY, JSON.stringify({ eTag: item.eTag, at: Date.now() }));
         const d = res.data || {};
         S.ms.lastResult = d.skipped === "identical" ? "قُرئ الشيت (" + parsed.rows.length + " شاحنة) — لا تغييرات جديدة."
@@ -247,14 +252,77 @@
     const fresh = d && !d.empty
       ? `<p class="muted sx-msg">آخر لقطة محفوظة: ${e(when(d.updatedAt))} · آخر تعديل للشيت: ${e(when(d.sourceModified))} · ${e(String(d.rowsCount || 0))} شاحنة</p>`
       : (S.loading ? `<p class="muted sx-msg">جارٍ جلب البيانات…</p>` : `<p class="muted sx-msg">${e(S.loadError || "لا توجد لقطة محفوظة بعد. ارفع نسخة الستوك لحفظ أول لقطة.")}</p>`);
-    const parts = [uploadHtml(), main ? `<div class="inline sx-ms-auto">${main}</div>${msg}${res}` : "", !d || d.empty ? fresh : `<p class="muted sx-msg">${d.sourceModified ? "آخر تعديل للشيت: " + e(when(d.sourceModified)) + " · " : ""}${e(String(d.rowsCount || 0))} شاحنة</p>`].filter(Boolean);
+    const parts = [S.tab === "live" ? "" : uploadHtml(), main ? `<div class="inline sx-ms-auto">${main}</div>${msg}${res}` : "", !d || d.empty ? fresh : `<p class="muted sx-msg">${d.sourceModified ? "آخر تعديل للشيت: " + e(when(d.sourceModified)) + " · " : ""}${e(String(d.rowsCount || 0))} شاحنة</p>`].filter(Boolean);
     return `<div class="sx-ms">${parts.join("")}</div>`;
+  }
+
+  // ---------- النسخة الخام لآخر ملف مرفوع (كل الأعمدة الأصلية) — محفوظة في المتصفح (IndexedDB) ----------
+  function idbRaw(mode, value) {
+    return new Promise((resolve) => {
+      let db;
+      try {
+        if (!window.indexedDB) { resolve(null); return; }
+        const req = indexedDB.open(RAW_DB, 1);
+        req.onupgradeneeded = () => { req.result.createObjectStore("kv"); };
+        req.onerror = () => resolve(null);
+        req.onsuccess = () => {
+          db = req.result;
+          try {
+            const tx = db.transaction("kv", mode);
+            const store = tx.objectStore("kv");
+            const op = mode === "readwrite" ? store.put(value, "latest") : store.get("latest");
+            tx.oncomplete = () => { resolve(mode === "readwrite" ? true : (op.result || null)); db.close(); };
+            tx.onerror = () => { resolve(null); db.close(); };
+          } catch (error) { resolve(null); }
+        };
+      } catch (error) { resolve(null); }
+    });
+  }
+  const RAW_MAX_BYTES = 1_400_000; // أقل من حد السيرفر (1.5MB)
+  function extractRawSafe(wb) {
+    try {
+      if (!window.StockParse || typeof StockParse.extractRawWorkbook !== "function") return null;
+      const raw = StockParse.extractRawWorkbook(wb);
+      if (!raw || !Array.isArray(raw.sheets) || !raw.sheets.length) return null;
+      if (JSON.stringify(raw).length > RAW_MAX_BYTES) return null;
+      return raw;
+    } catch (error) { return null; }
+  }
+  // النسخة الكاملة من السيرفر هي المرجع على كل الأجهزة؛ IndexedDB نسخة احتياطية/ذاكرة مؤقتة.
+  async function adoptServerRaw(data) {
+    const raw = data && data.raw;
+    if (!raw || !Array.isArray(raw.sheets) || !raw.sheets.length) return;
+    const record = { raw: raw, savedAt: data.rawAt || data.updatedAt || "", sourceModified: data.sourceModified || "", sourceName: data.sourceName || "", serverUpdatedAt: data.updatedAt || "", fromServer: true };
+    const changed = !S.raw || JSON.stringify(S.raw.raw) !== JSON.stringify(raw) || S.raw.serverUpdatedAt !== record.serverUpdatedAt;
+    S.raw = record; S.rawLoaded = true;
+    if (S.sheet >= raw.sheets.length) S.sheet = 0;
+    if (changed) await idbRaw("readwrite", record);
+    refreshSiteGrid();
+  }
+  async function loadRawLocal() {
+    if (S.rawLoaded) return;
+    const stored = await idbRaw("readonly");
+    S.rawLoaded = true;
+    if (S.raw && S.raw.fromServer) return; // وصلت نسخة السيرفر أولاً — لها الأولوية
+    if (stored && stored.raw && Array.isArray(stored.raw.sheets) && stored.raw.sheets.length) { S.raw = stored; refreshSiteGrid(); }
+  }
+  async function saveRawFromWorkbook(wb, meta) {
+    try {
+      if (!window.StockParse || typeof StockParse.extractRawWorkbook !== "function") return;
+      const raw = StockParse.extractRawWorkbook(wb);
+      if (!raw.sheets.length) return;
+      const record = { raw: raw, savedAt: new Date().toISOString(), sourceModified: meta.sourceModified || "", sourceName: meta.sourceName || "", serverUpdatedAt: meta.serverUpdatedAt || "" };
+      S.raw = record; S.rawLoaded = true;
+      if (S.sheet >= raw.sheets.length) S.sheet = 0;
+      await idbRaw("readwrite", record);
+      refreshSiteGrid();
+    } catch (error) { /* العرض داخل الموقع اختياري — لا يؤثر على الرفع */ }
   }
 
   // ---------- رفع نسخة الستوك يدوياً (بدون IT) ----------
   function ageHours(iso) { const t = Date.parse(iso || ""); return isNaN(t) ? null : (Date.now() - t) / 3600000; }
   const STOCK_DOWNLOAD_URL = "https://eajbcomsa.sharepoint.com/sites/JCV/_layouts/15/download.aspx?SourceUrl=%2Fsites%2FJCV%2FShared%20Documents%2FHistorical%20Reports%2FJuffali%20Trucks%2FTrucks%20Stock%20Sheet%2FStock%20%20Sheet.xlsx";
-  function uploadHtml() {
+  function uploadHtml(compact) {
     const d = S.data;
     const has = d && !d.empty && d.updatedAt;
     const hrs = has ? ageHours(d.updatedAt) : null;
@@ -270,8 +338,8 @@
         <span class="sx-upload-hint">أو اسحب ملف <bdi dir="ltr">Stock Sheet.xlsx</bdi> وأفلته هنا</span>
         <input id="sx-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
       </div>
-      <p class="sx-howto sx-flow"><b>1)</b> تنزيل آخر نسخة &nbsp; <b>2)</b> اسحب الملف هون</p>
-      <p class="muted sx-howto">بديل: من نافذة الشيت: <bdi dir="ltr">File &gt; Create a Copy &gt; Download a Copy</bdi>، بعدين اسحب الملف هون.</p>
+      ${compact ? "" : `<p class="sx-howto sx-flow"><b>1)</b> تنزيل آخر نسخة &nbsp; <b>2)</b> اسحب الملف هون</p>
+      <p class="muted sx-howto">بديل: من نافذة الشيت: <bdi dir="ltr">File &gt; Create a Copy &gt; Download a Copy</bdi>، بعدين اسحب الملف هون.</p>`}
       <div class="inline sx-upload-meta">${last}${badge}</div>
       ${S.up.result ? `<p class="sx-msg sx-ok">${e(S.up.result)}</p>` : ""}
       ${S.up.error ? `<p class="sx-msg errors">${e(S.up.error)}</p>` : ""}
@@ -289,9 +357,12 @@
       const parsed = StockParse.parseWorkbook(wb);
       if (!parsed.rows.length) throw { kind: "parse" };
       const modified = file.lastModified ? new Date(file.lastModified).toISOString() : "";
-      const res = await serverStock("POST", { rows: parsed.rows, sourceModified: modified, sourceName: file.name || "" });
+      const rawGrid = extractRawSafe(wb);
+      const res = await serverStock("POST", Object.assign({ rows: parsed.rows, sourceModified: modified, sourceName: file.name || "" }, rawGrid ? { raw: rawGrid } : {}));
       if (!res.ok) throw { kind: "server", status: res.status };
       const d = res.data || {};
+      // إذا رفض السيرفر الملف لأنه أقدم من اللقطة المحفوظة، لا نستبدل النسخة الكاملة الأحدث على هذا الجهاز.
+      if (d.skipped !== "stale") await saveRawFromWorkbook(wb, { sourceModified: modified, sourceName: file.name || "", serverUpdatedAt: d.updatedAt || "" });
       S.up.result = d.skipped === "identical" ? `قُرئ الملف (${parsed.rows.length} شاحنة) — نفس النسخة المحفوظة، لا تغييرات جديدة.`
         : d.skipped === "stale" ? "هذا الملف أقدم من النسخة المحفوظة (تاريخ تنزيله أسبق) — لم يُسجّل. ارفع نسخة أحدث."
         : d.baseline ? `حُفظت أول لقطة للستوك (${parsed.rows.length} شاحنة). التغييرات تُسجّل ابتداءً من النسخة القادمة.`
@@ -304,6 +375,167 @@
     S.up.busy = false;
     await loadServer();
     paintStatus();
+  }
+
+  // ---------- «الشيت المباشر»: شريط علوي + عرض الشيت داخل الموقع (شبكة مثل Excel) + شيت SharePoint ----------
+  const PARSED_COLUMNS = [
+    ["tab", "Sheet"], ["stockNo", "No."], ["vin", "VIN"], ["model", "Model"], ["type", "Type"], ["year", "MY"], ["color", "Color"],
+    ["cab", "Cab Type"], ["mileage", "Mileage"], ["location", "LOCATION"], ["ct", "C.T"], ["booking", "Temporary Booking"],
+    ["salesperson", "Salesperson"], ["customer", "Customer"], ["status", "Status"], ["payment", "Booking Date"], ["plate", "Part No"],
+    ["mirror", "Mirror"], ["notes", "Notes"],
+  ];
+  function xlLetter(n) {
+    let out = "";
+    while (n > 0) { const m = (n - 1) % 26; out = String.fromCharCode(65 + m) + out; n = Math.floor((n - 1) / 26); }
+    return out;
+  }
+  function serverHasSnapshot() { return !!(S.data && !S.data.empty && Array.isArray(S.data.rows) && S.data.rows.length); }
+  function rawTime() {
+    const r = S.raw;
+    if (!r) return "";
+    return r.sourceModified || r.savedAt || "";
+  }
+  // هل النسخة الخام على هذا الجهاز تطابق اللقطة المحفوظة على السيرفر؟
+  function rawMatchesServer() {
+    if (!S.raw) return false;
+    if (S.raw.fromServer) return true; // محفوظة مع اللقطة نفسها على السيرفر
+    if (!serverHasSnapshot()) return true;
+    if (S.raw.serverUpdatedAt && S.data.updatedAt) return S.raw.serverUpdatedAt === S.data.updatedAt;
+    // نسخة محفوظة قبل إضافة serverUpdatedAt: قارن وقت الملف إن وُجد.
+    const a = Date.parse(rawTime()), b = Date.parse(S.data.sourceModified || S.data.updatedAt || "");
+    if (isNaN(a) || isNaN(b)) return true;
+    return a >= b - 60 * 1000;
+  }
+  function rawSheets() { return (S.raw && S.raw.raw && S.raw.raw.sheets) || []; }
+
+  function rawGridTableHtml(sheet, q) {
+    const cols = sheet.cols;
+    const headerRow = sheet.headerRow || 0;
+    const headEnd = headerRow || 0; // rows 1..headEnd go to thead
+    const mergeAt = new Map();
+    const covered = new Set();
+    for (const [r1, c1, r2, c2] of sheet.merges || []) {
+      mergeAt.set(r1 + ":" + c1, [r2 - r1 + 1, c2 - c1 + 1]);
+      for (let r = r1; r <= r2; r++) for (let c = c1; c <= c2; c++) if (r !== r1 || c !== c1) covered.add(r + ":" + c);
+    }
+    const query = q.trim().toLowerCase();
+    const letters = [`<th class="xl-corner"></th>`];
+    const colgroup = [`<col class="xl-rn-col">`];
+    for (let c = 1; c <= cols; c++) {
+      letters.push(`<th class="xl-letter">${xlLetter(c)}</th>`);
+      colgroup.push(`<col style="width:${Number(sheet.widths && sheet.widths[c - 1]) || 80}px">`);
+    }
+    const renderRow = (rowIndex, kind) => {
+      const r = rowIndex; // 1-based excel row
+      const cells = sheet.rows[r - 1] || [];
+      const out = [`<t${kind === "head" ? "h" : "d"} class="xl-rn">${r}</t${kind === "head" ? "h" : "d"}>`];
+      let section = false;
+      for (const [r1, c1, r2, c2] of sheet.merges || []) if (r1 === r && r > headerRow && c2 - c1 + 1 >= Math.max(2, cols - 2)) section = true;
+      for (let c = 1; c <= cols; c++) {
+        if (covered.has(r + ":" + c)) continue;
+        const span = mergeAt.get(r + ":" + c);
+        const text = cells[c - 1] || "";
+        const attrs = (span ? `${span[0] > 1 ? ` rowspan="${span[0]}"` : ""}${span[1] > 1 ? ` colspan="${span[1]}"` : ""}` : "");
+        const cls = [kind === "head" ? "xl-h" : "", section && c === 1 ? "xl-section" : "", /^\s*-?\d+(\.\d+)?\s*$/.test(text) ? "xl-num" : ""].filter(Boolean).join(" ");
+        out.push(`<t${kind === "head" ? "h" : "d"}${cls ? ` class="${cls}"` : ""}${attrs} title="${e(text)}">${e(text)}</t${kind === "head" ? "h" : "d"}>`);
+      }
+      return `<tr class="${section ? "xl-section-row" : ""}">${out.join("")}</tr>`;
+    };
+    const thead = [`<tr class="xl-letters">${letters.join("")}</tr>`];
+    for (let r = 1; r <= headEnd; r++) thead.push(renderRow(r, "head"));
+    const tbody = [];
+    let shown = 0, total = 0;
+    for (let r = headEnd + 1; r <= sheet.rows.length; r++) {
+      const cells = sheet.rows[r - 1] || [];
+      if (!cells.some(Boolean)) continue;
+      total++;
+      if (query && !cells.some((t) => String(t).toLowerCase().includes(query))) continue;
+      shown++;
+      tbody.push(renderRow(r, "body"));
+    }
+    if (!tbody.length) tbody.push(`<tr><td class="xl-empty" colspan="${cols + 1}">${query ? "لا نتائج مطابقة للبحث." : "لا توجد صفوف."}</td></tr>`);
+    return { html: `<table class="xl-grid" dir="ltr"><colgroup>${colgroup.join("")}</colgroup><thead>${thead.join("")}</thead><tbody>${tbody.join("")}</tbody></table>`, shown, total };
+  }
+
+  const PARSED_WIDTHS = { tab: 120, stockNo: 46, vin: 160, model: 150, type: 80, year: 56, color: 80, cab: 70, mileage: 80, location: 120, ct: 100, booking: 230, salesperson: 90, customer: 220, status: 90, payment: 120, plate: 90, mirror: 100, notes: 240 };
+  function parsedGridTableHtml(q) {
+    const list = rows();
+    const query = q.trim().toLowerCase();
+    const filtered = query ? list.filter((r) => PARSED_COLUMNS.some(([k]) => String(r[k] || "").toLowerCase().includes(query))) : list;
+    const letters = [`<th class="xl-corner"></th>`].concat(PARSED_COLUMNS.map((_, i) => `<th class="xl-letter">${xlLetter(i + 1)}</th>`)).join("");
+    const colgroup = `<col class="xl-rn-col">` + PARSED_COLUMNS.map(([k]) => `<col style="width:${PARSED_WIDTHS[k] || 100}px">`).join("");
+    const head = [`<th class="xl-rn"></th>`].concat(PARSED_COLUMNS.map(([, label]) => `<th class="xl-h">${e(label)}</th>`)).join("");
+    const body = filtered.map((r, i) => `<tr><td class="xl-rn">${i + 1}</td>${PARSED_COLUMNS.map(([k]) => `<td title="${e(r[k] || "")}">${e(k === "status" ? (STATUS_AR[r[k]] || r[k] || "") : (r[k] || ""))}</td>`).join("")}</tr>`).join("");
+    return { html: `<table class="xl-grid xl-parsed" dir="ltr"><colgroup>${colgroup}</colgroup><thead><tr class="xl-letters">${letters}</tr><tr>${head}</tr></thead><tbody>${body || `<tr><td class="xl-empty" colspan="${PARSED_COLUMNS.length + 1}">${query ? "لا نتائج مطابقة للبحث." : "لا توجد صفوف."}</td></tr>`}</tbody></table>`, shown: filtered.length, total: list.length };
+  }
+
+  function siteGridHtml() {
+    const sheets = rawSheets();
+    const useRaw = sheets.length > 0;
+    const q = S.gq || "";
+    let table, note = "";
+    if (useRaw) {
+      if (S.sheet >= sheets.length) S.sheet = 0;
+      table = rawGridTableHtml(sheets[S.sheet], q);
+      if (!rawMatchesServer()) note = `<p class="sx-msg sx-badge-line"><span class="sx-badge warn">النسخة الكاملة على هذا الجهاز أقدم من آخر لقطة محفوظة (${e(when(S.data.updatedAt))}). ارفع آخر نسخة لعرض كل الأعمدة المحدّثة.</span></p>`;
+    } else if (serverHasSnapshot()) {
+      table = parsedGridTableHtml(q);
+      note = `<p class="muted sx-msg">معروض هنا الحقول المحفوظة على السيرفر. لعرض <b>كل أعمدة الشيت الأصلية</b> كما في Excel: اضغط «تنزيل آخر نسخة» ثم «ارفع نسخة الستوك» مرة واحدة (من أي جهاز).</p>`;
+    } else {
+      return `<div class="xl-none sx-empty"><p><b>لا توجد نسخة مرفوعة بعد.</b></p><p class="muted">لعرض الشيت داخل الموقع بدون تسجيل دخول مايكروسوفت: اضغط «تنزيل آخر نسخة» ثم ارفع الملف في «ارفع نسخة الستوك»، وسيظهر هنا بكل أعمدته الأصلية.</p></div>`;
+    }
+    const tabs = useRaw && sheets.length > 1
+      ? `<div class="xl-sheets" role="tablist">${sheets.map((sh, i) => `<button type="button" class="xl-sheet${i === S.sheet ? " active" : ""}" data-sx="sheet" data-sheet="${i}" dir="ltr">${e(sh.name)}</button>`).join("")}</div>`
+      : "";
+    const updated = useRaw ? rawTime() : (S.data && S.data.updatedAt);
+    const count = table.shown === table.total ? `${table.total} صف` : `${table.shown} من ${table.total} صف`;
+    return `<div class="xl-toolbar">
+        <input id="sx-gq" type="search" placeholder="بحث في الشيت (VIN، عميل، موديل…)" value="${e(q)}" autocomplete="off">
+        <span class="muted xl-meta" id="sx-gcount">${e(count)}</span>
+        <span class="muted xl-meta">آخر تحديث: ${e(when(updated))}</span>
+        ${useRaw ? `<span class="sx-badge ok">كل الأعمدة الأصلية</span>` : `<span class="sx-badge warn">الحقول المحفوظة فقط</span>`}
+      </div>${note}
+      <div class="xl-wrap" id="sx-grid-wrap">${table.html}</div>${tabs}`;
+  }
+
+  function liveBarHtml() {
+    const openUrl = typeof STOCK_OPEN_URL === "string" ? STOCK_OPEN_URL : "#";
+    return `<div class="sx-live-bar">
+      <div class="sx-live-actions">
+        <a class="btn primary sx-newwin" href="${e(openUrl)}" target="_blank" rel="noopener noreferrer">سجّل دخول مايكروسوفت</a>
+        <button class="btn" type="button" data-action="stock-reload">تحديث النافذة</button>
+        ${S.view === "sp" ? `<span class="muted stock-updated">آخر تحديث للنافذة: <span id="stock-updated">${e(typeof stockTimeLabel === "function" ? stockTimeLabel() : "—")}</span></span>` : ""}
+      </div>
+      <div id="sx-live-upload">${uploadHtml(true)}</div>
+      <p class="muted stock-note">إذا بقيت نافذة SharePoint بيضاء أو فارغة: اضغط «سجّل دخول مايكروسوفت» وسجّل الدخول مرة واحدة، ثم اضغط «تحديث النافذة». إذا بقيت بيضاء بعدها فالمتصفح يمنع كوكيز مايكروسوفت داخل المواقع الأخرى — اسمح بكوكيز الطرف الثالث (Third-party cookies) لـ <bdi dir="ltr">[*.]sharepoint.com</bdi> و <bdi dir="ltr">login.microsoftonline.com</bdi> من إعدادات المتصفح. «عرض الشيت داخل الموقع» يعمل دائماً بدون تسجيل دخول مايكروسوفت.</p>
+    </div>`;
+  }
+  function liveSwitchHtml() {
+    const btn = (id, label) => `<button type="button" class="sx-view-btn${S.view === id ? " active" : ""}" data-sx="view" data-view="${id}">${label}</button>`;
+    return `<div class="sx-view-switch" role="tablist">${btn("site", "عرض الشيت داخل الموقع")}${btn("sp", "شيت SharePoint")}</div>`;
+  }
+  function spPaneHtml() {
+    const embed = typeof STOCK_EMBED_URL === "string" ? STOCK_EMBED_URL : "";
+    return `<div class="stock-frame-wrap"><iframe id="stock-frame" class="stock-frame" src="${e(embed)}" title="شيت الستوك" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>`;
+  }
+  function liveHtml() {
+    return `${liveBarHtml()}${liveSwitchHtml()}<div id="sx-live-pane" class="sx-live-pane">${S.view === "sp" ? spPaneHtml() : `<div id="sx-site-grid">${siteGridHtml()}</div>`}</div>`;
+  }
+  function refreshSiteGrid() {
+    const box = document.getElementById("sx-site-grid");
+    if (!box || !onStock() || S.tab !== "live" || S.view !== "site") return;
+    const active = document.activeElement && document.activeElement.id === "sx-gq" ? document.activeElement : null;
+    const pos = active ? active.selectionStart : null;
+    const wrap = document.getElementById("sx-grid-wrap");
+    const scroll = wrap ? [wrap.scrollTop, wrap.scrollLeft] : null;
+    box.innerHTML = siteGridHtml();
+    if (active) { const el = document.getElementById("sx-gq"); if (el) { el.focus(); if (pos !== null) try { el.setSelectionRange(pos, pos); } catch (error) { /* ignore */ } } }
+    const w2 = document.getElementById("sx-grid-wrap");
+    if (w2 && scroll) { w2.scrollTop = scroll[0]; w2.scrollLeft = scroll[1]; }
+  }
+  function refreshLiveUpload() {
+    const box = document.getElementById("sx-live-upload");
+    if (box) box.innerHTML = uploadHtml(true);
   }
 
   function subTabsHtml() {
@@ -518,7 +750,7 @@
   }
 
   function bodyHtml() {
-    if (S.tab === "live") return typeof stockLiveHtml === "function" ? stockLiveHtml() : "";
+    if (S.tab === "live") return liveHtml();
     if (S.tab === "table") return tableHtml();
     if (S.tab === "changes") return changesHtml();
     return analysisHtml();
@@ -533,14 +765,14 @@
     if (!root) return;
     const status = document.getElementById("sx-status");
     if (status) status.innerHTML = msBarHtml();
-    if (S.tab === "live") return; // لا نعيد بناء iframe الشيت المباشر
+    if (S.tab === "live") { refreshSiteGrid(); return; } // لا نعيد بناء iframe الشيت المباشر
     const body = document.getElementById("sx-body");
     if (!body) return;
     const active = document.activeElement && document.activeElement.id;
     body.innerHTML = bodyHtml();
     if (active && active.startsWith("sx-")) { const el = document.getElementById(active); if (el) el.focus(); }
   }
-  function paintStatus() { if (onStock()) { const s = document.getElementById("sx-status"); if (s) s.innerHTML = msBarHtml(); } }
+  function paintStatus() { if (onStock()) { const s = document.getElementById("sx-status"); if (s) s.innerHTML = msBarHtml(); refreshLiveUpload(); } }
   function repaintAll() {
     const root = onStock();
     if (!root) return;
@@ -559,6 +791,14 @@
     if (act === "sync") { syncFromGraph(true); return; }
     if (act === "clear-filters") { S.f = { q: "", tab: "", model: "", year: "", status: "", ct: "", location: "", mine: false }; paint(); return; }
     if (act === "more") { S.cf.limit += 300; paint(); return; }
+    if (act === "view") {
+      const view = el.dataset.view === "sp" ? "sp" : "site";
+      if (view === S.view) return;
+      S.view = view;
+      repaintAll();
+      return;
+    }
+    if (act === "sheet") { S.sheet = Number(el.dataset.sheet) || 0; const wrap = document.getElementById("sx-grid-wrap"); if (wrap) { wrap.scrollTop = 0; wrap.scrollLeft = 0; } refreshSiteGrid(); return; }
     if (act === "upload") { const input = document.getElementById("sx-file"); if (input) { input.value = ""; input.click(); } return; }
   });
   document.addEventListener("change", (event) => {
@@ -568,17 +808,17 @@
     }
   });
   document.addEventListener("dragover", (event) => {
-    const zone = event.target.closest && event.target.closest("#sx-upload");
+    const zone = event.target.closest && event.target.closest(".sx-upload");
     if (!zone) return;
     event.preventDefault();
     zone.classList.add("drag");
   });
   document.addEventListener("dragleave", (event) => {
-    const zone = event.target.closest && event.target.closest("#sx-upload");
+    const zone = event.target.closest && event.target.closest(".sx-upload");
     if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("drag");
   });
   document.addEventListener("drop", (event) => {
-    const zone = event.target.closest && event.target.closest("#sx-upload");
+    const zone = event.target.closest && event.target.closest(".sx-upload");
     if (!zone) return;
     event.preventDefault();
     zone.classList.remove("drag");
@@ -586,6 +826,18 @@
     if (file) handleFile(file);
   });
   document.addEventListener("input", (event) => {
+    if (event.target.id === "sx-gq") {
+      S.gq = event.target.value;
+      const wrap = document.getElementById("sx-grid-wrap");
+      if (!wrap) return;
+      const sheets = rawSheets();
+      const table = sheets.length ? rawGridTableHtml(sheets[Math.min(S.sheet, sheets.length - 1)], S.gq) : parsedGridTableHtml(S.gq);
+      wrap.innerHTML = table.html;
+      wrap.scrollTop = 0;
+      const count = document.getElementById("sx-gcount");
+      if (count) count.textContent = table.shown === table.total ? `${table.total} صف` : `${table.shown} من ${table.total} صف`;
+      return;
+    }
     if (event.target.id === "sx-q") {
       S.f.q = event.target.value;
       const box = document.getElementById("sx-results");
@@ -617,6 +869,9 @@
   }, 30 * 1000);
 
   function onOpen() {
+    // كل مرة يُفتح تبويب «الستوك» نبدأ بـ«عرض الشيت داخل الموقع» (يعمل دائماً) بدل نافذة SharePoint التي قد تكون فارغة.
+    if (S.view !== "site") { S.view = "site"; repaintAll(); }
+    loadRawLocal();
     loadServer();
     if (S.ms.status === "signed-in" && Date.now() - S.ms.lastSync > 2 * 60 * 1000) { S.lastAuto = Date.now(); syncFromGraph(false); }
   }
