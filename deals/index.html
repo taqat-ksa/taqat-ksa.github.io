@@ -6,6 +6,12 @@
   <meta name="theme-color" content="#030304">
   <title>JuffaliTrucks — متابعة الديلات</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect fill='%23030304' width='32' height='32'/%3E%3Crect fill='%23EE7203' y='24' width='32' height='8'/%3E%3C/svg%3E">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="صفقاتي">
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
@@ -19,6 +25,29 @@
   <script src="js/exports.js"></script>
   <script src="js/stock-parse.js"></script>
   <script src="js/stock.js"></script>
+  <script src="js/stock-views.js"></script>
+  <script src="js/quotes.js"></script>
   <script src="js/app.js"></script>
+<script>
+  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(function () {}); });
+  }
+</script>
+<script>
+  (function () {
+    var ua = navigator.userAgent || "";
+    var ios = /iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
+    var standalone = navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
+    var KEY = "juffali.ios.hint.done";
+    try { if (!ios || standalone || localStorage.getItem(KEY)) return; } catch (e) { return; }
+    window.addEventListener("load", function () {
+      var box = document.createElement("div");
+      box.className = "ios-hint";
+      box.innerHTML = '<p>لتثبيت التطبيق على الآيفون: اضغط زر <b>مشاركة</b> ثم <b>«إضافة إلى الشاشة الرئيسية»</b>.<br><small>Share ← Add to Home Screen</small></p><button type="button" class="btn">حسناً</button>';
+      box.querySelector("button").onclick = function () { try { localStorage.setItem(KEY, "1"); } catch (e) {} box.remove(); };
+      document.body.appendChild(box);
+    });
+  })();
+</script>
 </body>
 </html>
