@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="cab" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#c9ced6"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#b9bfc8"/>
+      <stop offset="1" stop-color="#8d949f"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3b4656"/>
+      <stop offset="1" stop-color="#1b222c"/>
+    </linearGradient>
+    <linearGradient id="grille" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4a5260"/>
+      <stop offset="1" stop-color="#232a34"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="#030304"/>
+  <!-- side of cab (three-quarter) -->
+  <path d="M318 118 L392 142 Q404 146 404 160 L404 372 Q404 386 392 388 L318 396 Z" fill="url(#side)"/>
+  <path d="M334 176 L388 190 L388 262 L334 252 Z" fill="url(#glass)"/>
+  <!-- front of cab -->
+  <path d="M118 150 Q118 118 150 116 L306 116 Q322 116 322 132 L322 384 Q322 398 306 398 L134 398 Q118 398 118 382 Z" fill="url(#cab)"/>
+  <!-- sun visor -->
+  <path d="M124 140 Q126 122 150 121 L306 121 Q316 121 316 132 L316 146 L124 150 Z" fill="#1b222c"/>
+  <!-- windshield -->
+  <path d="M132 160 L308 156 L308 236 L132 240 Z" fill="url(#glass)"/>
+  <path d="M150 166 L186 165 L160 234 L140 235 Z" fill="#ffffff" opacity="0.10"/>
+  <!-- grille -->
+  <rect x="146" y="252" width="150" height="86" rx="8" fill="url(#grille)"/>
+  <g stroke="#c9ced6" stroke-width="5" stroke-linecap="round" opacity="0.85">
+    <line x1="156" y1="268" x2="286" y2="268"/>
+    <line x1="156" y1="284" x2="286" y2="284"/>
+    <line x1="156" y1="316" x2="286" y2="316"/>
+  </g>
+  <!-- three-pointed star hint -->
+  <circle cx="221" cy="296" r="20" fill="#0e1218" stroke="#e6e9ee" stroke-width="4"/>
+  <g stroke="#e6e9ee" stroke-width="5" stroke-linecap="round"><path d="M221 296 L221.0 281.0" /><path d="M221 296 L234.0 303.5" /><path d="M221 296 L208.0 303.5" /></g>
+  <!-- headlights -->
+  <rect x="126" y="300" width="16" height="34" rx="5" fill="#eef2f7"/>
+  <rect x="300" y="300" width="16" height="34" rx="5" fill="#eef2f7"/>
+  <!-- bumper -->
+  <path d="M118 344 L322 344 L322 384 Q322 398 306 398 L134 398 Q118 398 118 382 Z" fill="#aeb4be"/>
+  <rect x="176" y="358" width="90" height="22" rx="5" fill="#232a34"/>
+  <!-- mirrors -->
+  <rect x="96" y="170" width="20" height="62" rx="7" fill="#d7dbe1"/>
+  <rect x="322" y="160" width="14" height="50" rx="5" fill="#9aa1ab"/>
+  <!-- wheels -->
+  <circle cx="168" cy="404" r="30" fill="#15191f" stroke="#5b6370" stroke-width="6"/>
+  <circle cx="168" cy="404" r="10" fill="#8d949f"/>
+  <circle cx="356" cy="396" r="26" fill="#15191f" stroke="#5b6370" stroke-width="6"/>
+  <circle cx="356" cy="396" r="9" fill="#8d949f"/>
+  <!-- orange accent line -->
+  <rect x="72" y="446" width="368" height="12" rx="6" fill="#ee7203"/>
+</svg>
