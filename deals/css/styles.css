@@ -514,3 +514,21 @@ tr.click:hover { background: var(--surface-2); }
   .sx-chart svg { height: 180px; }
   .sx-filters select { flex: 1 1 45%; }
 }
+
+/* رفع نسخة الستوك يدوياً */
+.sx-upload { border: 2px dashed rgba(238, 114, 3, 0.55); border-radius: 12px; padding: 12px; background: rgba(238, 114, 3, 0.06); margin-bottom: 8px; transition: background .15s, border-color .15s; }
+.sx-upload.drag { background: rgba(238, 114, 3, 0.18); border-color: var(--orange); }
+.sx-upload-main { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sx-upload-btn { font-size: 1.05rem; padding: 10px 22px; font-weight: 700; }
+.sx-upload-hint { color: var(--muted); }
+.sx-howto { margin: 8px 0 0; font-size: 0.88rem; }
+.sx-upload-meta { gap: 8px; margin-top: 6px; font-size: 0.86rem; align-items: center; }
+.sx-badge { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 0.78rem; font-weight: 700; }
+.sx-badge.warn { background: rgba(227, 179, 65, 0.16); color: #e3b341; border: 1px solid rgba(227, 179, 65, 0.5); }
+.sx-ok { color: #3fb950; }
+.sx-ms-auto { margin-top: 8px; }
+.sx-newwin { font-weight: 700; }
+@media (max-width: 760px) { .sx-upload-btn { width: 100%; } .sx-upload-hint { display: none; } }
+.sx-download-btn { border-color: var(--orange); color: var(--orange); font-weight: 700; text-decoration: none; }
+.sx-flow { font-size: 0.95rem; }
+.sx-flow b { color: var(--orange); }
