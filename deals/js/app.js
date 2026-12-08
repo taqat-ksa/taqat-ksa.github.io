@@ -483,7 +483,7 @@ function homeHtml() {
     ["محتملون", sum.prospectCount + "/" + PROSPECT_LIMIT, ""],
   ].map(([label, value, extra]) => `<article class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong>${extra ? `<em>${esc(extra)}</em>` : ""}</article>`).join("");
   const list = actions.length ? actions.map(actionCard).join("") : `<div class="empty">لا توجد مهام عاجلة اليوم.</div>`;
-  return `<div class="page-head"><div><h1>اليوم</h1><p>${esc(formatDate(day))}</p></div></div><section class="kpis">${cards}</section><section>${list}</section>`;
+  return `<div class="page-head"><div><h1>اليوم</h1><p>${esc(formatDate(day))}</p></div></div><section class="kpis">${cards}</section>${vatCalcHtml()}<section>${list}</section>`;
 }
 function actionCard(action) {
   const buttons = [];
@@ -493,6 +493,247 @@ function actionCard(action) {
     ? `data-action="open-prospect" data-id="${esc(action.prospectId)}"`
     : `data-action="open-deal" data-id="${esc(action.dealId)}"`;
   return `<article class="action ${action.severity === "high" ? "high" : ""}"><button type="button" ${open} style="background:transparent;border:0;padding:0;text-align:start;flex:1"><b>${esc(action.title)}</b><small style="display:block;color:var(--muted)">${esc(action.detail || "")}</small></button><div class="action-btns">${buttons.join("")}</div></article>`;
+}
+
+// ---------- نوع الشاحنة والموديل: قوائم جاهزة + «أخرى…» ----------
+function knownTruckModels() {
+  const extra = [];
+  const collect = (items) => (items || []).forEach((d) => (d.trucks || []).forEach((t) => { if (t && t.model) extra.push(String(t.model).trim()); }));
+  collect(state && state.deals);
+  collect(state && state.prospects);
+  return extra;
+}
+function truckTypeFieldHtml(truck) {
+  const value = String(truck.truckType || "");
+  const known = TRUCK_TYPES.includes(value);
+  const custom = value && !known;
+  const opts = [`<option value="">اختر النوع</option>`].concat(TRUCK_TYPES.map((t) => `<option value="${esc(t)}"${t === value ? " selected" : ""}>${esc(t)}</option>`));
+  opts.push(`<option value="${TRUCK_OTHER}"${custom ? " selected" : ""}>أخرى…</option>`);
+  return `<label class="field"><span>نوع الشاحنة</span><select data-truck-type="${esc(truck.id)}">${opts.join("")}</select>
+    <input class="truck-type-custom" data-truck-type-custom="${esc(truck.id)}" placeholder="اكتب نوع الشاحنة" value="${esc(custom ? value : "")}"${custom ? "" : " hidden"}></label>`;
+}
+function truckModelFieldHtml(truck) {
+  const listId = "models-" + truck.id;
+  const options = truckModelOptions(truck.truckType, knownTruckModels());
+  return `<label class="field"><span>الموديل</span><input data-field="model" data-truck="${esc(truck.id)}" list="${esc(listId)}" value="${esc(truck.model)}" placeholder="اختر من القائمة أو اكتب" autocomplete="off">
+    <datalist id="${esc(listId)}">${options.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist></label>`;
+}
+function applyTruckTypeSelect(select) {
+  if (!draft) return;
+  const id = select.dataset.truckType;
+  const truck = (draft.trucks || []).find((t) => t.id === id);
+  if (!truck) return;
+  const custom = document.querySelector(`[data-truck-type-custom="${CSS.escape(id)}"]`);
+  if (select.value === TRUCK_OTHER) {
+    if (custom) { custom.hidden = false; custom.focus(); truck.truckType = custom.value.trim(); }
+  } else {
+    if (custom) { custom.hidden = true; }
+    truck.truckType = select.value;
+  }
+  const list = document.getElementById("models-" + id);
+  if (list) list.innerHTML = truckModelOptions(truck.truckType, knownTruckModels()).map((m) => `<option value="${esc(m)}"></option>`).join("");
+}
+
+// ---------- ضريبة القيمة المضافة في نموذج الديل ----------
+function vatFieldsHtml(deal) {
+  const b = dealLevelVat(deal);
+  const vatValue = b.vat === null ? "" : String(b.vat);
+  return `<label class="field"><span>السعر (قبل الضريبة)</span><input data-field="price" inputmode="decimal" value="${esc(deal.price)}"></label>
+      <label class="field vat-field"><span>ضريبة القيمة المضافة VAT (${Math.round(VAT_RATE * 100)}%)</span>
+        <span class="vat-input-row"><input id="deal-vat" data-vat-input inputmode="decimal" value="${esc(vatValue)}" placeholder="15% تلقائياً"><button class="btn vat-reset" type="button" data-action="vat-reset" title="إعادة الحساب 15%">احسب 15%</button></span>
+        <small class="muted" id="vat-mode">${b.manual ? "قيمة يدوية" : "محسوبة تلقائياً 15%"}</small></label>
+      <p class="span-2 vat-total-line">الإجمالي شامل الضريبة: <b id="live-vat-total">${esc(b.total === null ? "—" : money(b.total))}</b></p>
+      ${(deal.trucks || []).some(truckHasVatData) ? `<p class="span-2 muted vat-trucks-note">ملاحظة: توجد أسعار على مستوى الشاحنات، لذلك يُعتمد في القوائم والتقارير مجموع الشاحنات (${esc(vatSummaryText(deal))}).</p>` : ""}`;
+}
+function refreshVatLive(source) {
+  if (!draft) return;
+  const vatInput = document.getElementById("deal-vat");
+  const b = dealLevelVat(draft);
+  if (vatInput && source !== "vat") vatInput.value = b.vat === null ? "" : String(b.vat);
+  const total = document.getElementById("live-vat-total");
+  if (total) total.textContent = b.total === null ? "—" : money(b.total);
+  const mode = document.getElementById("vat-mode");
+  if (mode) mode.textContent = b.manual ? "قيمة يدوية" : "محسوبة تلقائياً 15%";
+}
+function truckVatFieldsHtml(truck) {
+  const b = truckVatBreakdown(truck);
+  return `<label class="field"><span>سعر الشاحنة (قبل الضريبة)</span><input data-field="price" data-truck="${esc(truck.id)}" inputmode="decimal" value="${esc(truck.price == null ? "" : truck.price)}"></label>
+      <label class="field vat-field"><span>ضريبة القيمة المضافة VAT (${Math.round(VAT_RATE * 100)}%)</span>
+        <span class="vat-input-row"><input data-truck-vat="${esc(truck.id)}" inputmode="decimal" value="${esc(b.vat === null ? "" : String(b.vat))}" placeholder="15% تلقائياً"><button class="btn vat-reset" type="button" data-action="truck-vat-reset" data-truck="${esc(truck.id)}" title="إعادة الحساب 15%">احسب 15%</button></span>
+        <small class="muted" data-truck-vat-mode="${esc(truck.id)}">${b.manual ? "قيمة يدوية" : "محسوبة تلقائياً 15%"}</small></label>
+      <p class="span-2 vat-total-line">إجمالي الشاحنة شامل الضريبة: <b data-truck-vat-total="${esc(truck.id)}">${esc(b.total === null ? "—" : money(b.total))}</b></p>`;
+}
+function refreshTruckVatLive(id, source) {
+  if (!draft) return;
+  const truck = (draft.trucks || []).find((t) => t.id === id);
+  if (!truck) return;
+  const b = truckVatBreakdown(truck);
+  const inp = document.querySelector(`[data-truck-vat="${CSS.escape(id)}"]`);
+  if (inp && source !== "vat") inp.value = b.vat === null ? "" : String(b.vat);
+  const total = document.querySelector(`[data-truck-vat-total="${CSS.escape(id)}"]`);
+  if (total) total.textContent = b.total === null ? "—" : money(b.total);
+  const mode = document.querySelector(`[data-truck-vat-mode="${CSS.escape(id)}"]`);
+  if (mode) mode.textContent = b.manual ? "قيمة يدوية" : "محسوبة تلقائياً 15%";
+}
+function cardVatHtml(deal) {
+  const b = vatBreakdown(deal);
+  if (b.before === null && b.vat === null) return "";
+  return `<div class="vat-mini"><span><small>قبل الضريبة</small>${esc(money(b.before))}</span><span><small>الضريبة ${Math.round(VAT_RATE * 100)}%</small>${esc(money(b.vat))}</span><span class="vat-mini-total"><small>شامل الضريبة</small>${esc(money(b.total))}</span></div>`;
+}
+function vatCellsHtml(deal) {
+  const b = vatBreakdown(deal);
+  const c = (v) => `<td class="num">${esc(v === null ? "—" : money(v))}</td>`;
+  return c(b.before) + c(b.vat) + c(b.total);
+}
+
+// ---------- تعديل اسم الشركة من قائمة الديلات ----------
+function renameCompanyHtml() {
+  const r = ui.rename;
+  const deal = state.deals.find((d) => d.id === r.dealId);
+  if (!deal) return "";
+  const used = state.deals.filter((d) => d.customerId === deal.customerId && d.id !== deal.id).length
+    + (state.prospects || []).filter((p) => p.customerId === deal.customerId).length;
+  return `<div class="modal-card rename-modal" role="dialog" aria-modal="true">
+    <h2>تعديل اسم الشركة</h2>
+    ${used ? `<p class="muted">هذا الاسم مستخدم في ${used} عنصر آخر (ديلات/محتملين) وسيتحدّث هناك أيضاً.</p>` : ""}
+    <label class="field"><span>اسم الشركة / العميل</span><input id="rename-company-input" value="${esc(r.value)}" autocomplete="off"></label>
+    ${r.error ? `<div class="errors">${esc(r.error)}</div>` : ""}
+    <div class="row-btns"><button class="btn primary" type="button" data-action="rename-save">حفظ</button><button class="btn" type="button" data-action="rename-cancel">إلغاء</button></div>
+  </div>`;
+}
+function openRenameCompany(dealId) {
+  const deal = state.deals.find((d) => d.id === dealId);
+  if (!deal) return;
+  ui.rename = { dealId: dealId, value: customerName(state.lists, deal.customerId), error: "" };
+  renderModal();
+  const inp = document.getElementById("rename-company-input");
+  if (inp) { inp.focus(); inp.select(); }
+}
+function saveRenameCompany() {
+  const r = ui.rename;
+  if (!r) return;
+  const inp = document.getElementById("rename-company-input");
+  const value = String(inp ? inp.value : r.value).replace(/\s+/g, " ").trim();
+  if (!value) { r.value = ""; r.error = "اسم الشركة لا يمكن أن يكون فارغاً."; renderModal(); const i = document.getElementById("rename-company-input"); if (i) i.focus(); return; }
+  const deal = state.deals.find((d) => d.id === r.dealId);
+  if (!deal) { ui.rename = null; renderModal(); return; }
+  const lists = state.lists;
+  if (!Array.isArray(lists.customers)) lists.customers = [];
+  const norm = (v) => String(v || "").replace(/\s+/g, " ").trim().toLowerCase();
+  const current = lists.customers.find((c) => c.id === deal.customerId);
+  if (current && norm(current.name) === norm(value) && current.name === value) { ui.rename = null; renderModal(); return; }
+  const other = lists.customers.find((c) => c.id !== deal.customerId && norm(c.name) === norm(value));
+  if (other) {
+    // اسم موجود مسبقاً: اربط هذا الديل به بدل إنشاء اسم مكرر.
+    deal.customerId = other.id;
+  } else if (current) {
+    current.name = value;
+  } else {
+    const created = { id: uid("cust"), name: value };
+    lists.customers.push(created);
+    deal.customerId = created.id;
+  }
+  deal.updatedAt = new Date().toISOString();
+  ui.rename = null;
+  persist();
+  render();
+  toast("تم تحديث اسم الشركة: " + value);
+}
+
+// ---------- تقرير PDF لقائمة الديلات ----------
+function dealsListFilterLabels() {
+  const out = [];
+  const lists = state.lists;
+  if (ui.search && ui.search.trim()) out.push("بحث: " + ui.search.trim());
+  if (ui.track) out.push("المسار: " + trackMeta(ui.track).name);
+  if (ui.stage) out.push("المرحلة: " + ((stageById(lists, ui.stage) || {}).name || ui.stage));
+  if (ui.priority) out.push("الأولوية: " + priorityName(ui.priority));
+  if (ui.responsible) out.push("المسؤول: " + listName(lists.people, ui.responsible, ui.responsible));
+  if (ui.needsReview) out.push("للمراجعة فقط");
+  out.push(ui.showClosed ? "تشمل المكتملة" : "بدون المكتملة");
+  return out;
+}
+function printDealsListReport() {
+  const deals = shownDeals();
+  if (!deals.length) { toast("لا توجد ديلات مطابقة للتصدير"); return; }
+  const day = todayISO();
+  let host = document.getElementById("deals-list-print");
+  if (!host) { host = document.createElement("div"); host.id = "deals-list-print"; document.body.appendChild(host); }
+  host.innerHTML = buildDealsListReportHtml(state, { deals: deals, day: day, filters: dealsListFilterLabels() });
+  const oldTitle = document.title;
+  document.title = dealsListPdfFilename(day);
+  document.body.classList.add("print-deals-list");
+  const cleanup = () => {
+    document.title = oldTitle;
+    document.body.classList.remove("print-deals-list");
+    window.removeEventListener("afterprint", cleanup);
+  };
+  window.addEventListener("afterprint", cleanup);
+  window.print();
+  setTimeout(cleanup, 1500);
+}
+
+// ---------- حاسبة الضريبة (الرئيسية) ----------
+function vatCalcHtml() {
+  return `<section class="vat-calc" id="vat-calc">
+    <div class="inline"><h2>حاسبة الضريبة</h2><span class="pill">ضريبة القيمة المضافة ${Math.round(VAT_RATE * 100)}%</span></div>
+    <div class="vat-calc-grid">
+      <label class="field"><span>المبلغ (ر.س)</span><input id="vat-calc-amount" inputmode="decimal" placeholder="مثال: 250,000" autocomplete="off"></label>
+      <div class="field"><span>طريقة الحساب</span>
+        <div class="seg vat-mode-seg">
+          <label class="seg-opt"><input type="radio" name="vat-calc-mode" id="vat-calc-mode-add" value="add" checked><span>إضافة الضريبة<small>المبلغ قبل الضريبة</small></span></label>
+          <label class="seg-opt"><input type="radio" name="vat-calc-mode" id="vat-calc-mode-extract" value="extract"><span>نزع الضريبة<small>المبلغ شامل الضريبة</small></span></label>
+        </div>
+      </div>
+    </div>
+    <div class="vat-calc-out">
+      <div class="vat-out"><span>المبلغ قبل الضريبة</span><strong id="vc-before">—</strong><button class="btn small" type="button" data-action="vat-copy" data-target="vc-before">نسخ</button></div>
+      <div class="vat-out"><span>الضريبة ${Math.round(VAT_RATE * 100)}%</span><strong id="vc-vat">—</strong><button class="btn small" type="button" data-action="vat-copy" data-target="vc-vat">نسخ</button></div>
+      <div class="vat-out total"><span>الإجمالي شامل الضريبة</span><strong id="vc-total">—</strong><button class="btn small" type="button" data-action="vat-copy" data-target="vc-total">نسخ</button></div>
+    </div>
+  </section>`;
+}
+function parseAmount(text) {
+  const arabic = "٠١٢٣٤٥٦٧٨٩", persian = "۰۱۲۳۴۵۶۷۸۹";
+  let v = String(text || "").replace(/[٠-٩]/g, (d) => String(arabic.indexOf(d))).replace(/[۰-۹]/g, (d) => String(persian.indexOf(d)));
+  v = v.replace(/٫/g, ".").replace(/[٬,\s]/g, "");
+  if (!v) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function vatCalcCompute(amount, mode) {
+  if (amount === null) return { before: null, vat: null, total: null };
+  if (mode === "extract") {
+    const before = round2(amount / (1 + VAT_RATE));
+    return { before: before, vat: round2(amount - before), total: round2(amount) };
+  }
+  const vat = round2(amount * VAT_RATE);
+  return { before: round2(amount), vat: vat, total: round2(amount + vat) };
+}
+function vatCalcFormat(n) {
+  return n === null ? "—" : n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + " ر.س";
+}
+function updateVatCalc() {
+  const inp = document.getElementById("vat-calc-amount");
+  if (!inp) return;
+  const extract = document.getElementById("vat-calc-mode-extract");
+  const r = vatCalcCompute(parseAmount(inp.value), extract && extract.checked ? "extract" : "add");
+  [["vc-before", r.before], ["vc-vat", r.vat], ["vc-total", r.total]].forEach(([id, v]) => {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = vatCalcFormat(v); el.dataset.raw = v === null ? "" : v.toFixed(2); }
+  });
+}
+function dealVatLinesHtml(deal) {
+  const b = vatBreakdown(deal);
+  if (b.before === null && b.vat === null) return "";
+  const trucks = (deal.trucks || []).filter(truckHasVatData);
+  const perTruck = trucks.length ? `<ul class="truck-vat-list">${trucks.map((t, i) => { const tb = truckVatBreakdown(t); return `<li>شاحنة ${esc(t.vin || String(i + 1))}: ${esc(vatSummaryText({ price: t.price, vat: t.vat, vatManual: t.vatManual }))}</li>`; }).join("")}</ul>` : "";
+  return `<p class="vat-lines">${esc(b.fromTrucks ? "مجموع الشاحنات — " : "")}${esc(vatSummaryText(deal))}</p>${perTruck}`;
+}
+function vatSummaryText(deal) {
+  const b = vatBreakdown(deal);
+  if (b.before === null && b.vat === null) return "";
+  return `قبل الضريبة ${money(b.before)} · الضريبة ${Math.round(VAT_RATE * 100)}% ${money(b.vat)} · شامل الضريبة ${money(b.total)}`;
 }
 
 function dealsHtml() {
@@ -524,6 +765,7 @@ function dealsHtml() {
       </div>
       <label class="checkline"><input id="export-filtered" type="checkbox" ${ui.exportFiltered ? "checked" : ""}> تصدير المعروض فقط</label>
       <button class="btn" type="button" data-action="export-xlsx">تصدير Excel</button>
+      <button class="btn pdf-btn" type="button" data-action="deals-list-pdf">تصدير PDF</button>
     </div>
     <div id="results">${resultsHtml()}</div>`;
 }
@@ -564,25 +806,27 @@ function cardHtml(deal) {
   const next = nav.next ? `<button type="button" data-action="next-stage" data-id="${esc(deal.id)}">${nextLabel}</button>` : "";
   return `<article class="card ${esc(deal.priority || "medium")}" draggable="true" data-action="open-deal" data-id="${esc(deal.id)}">
     <div class="inline"><span class="pill hot">${esc(trackMeta(deal.track).name)}</span><span class="pill">${esc(priorityName(deal.priority))}</span>${badges.join("")}</div>
-    <h3>${esc(customerName(state.lists, deal.customerId))}</h3>
+    <h3 class="company-line"><span>${esc(customerName(state.lists, deal.customerId))}</span><button class="icon-btn rename-btn" type="button" data-action="rename-company" data-id="${esc(deal.id)}" title="تعديل اسم الشركة" aria-label="تعديل اسم الشركة"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button></h3>
     <p>${esc(truckSummary(deal))}</p>
     <p>${esc(waitingLabel(deal, state.lists))}</p>
     <p class="muted">${esc(daysLabel(daysInStage(deal, todayISO())))} في المرحلة · ${esc(money(balanceOf(deal)))}</p>
+    ${cardVatHtml(deal)}
     <div class="row-btns">${prev}${next}</div>
   </article>`;
 }
 function tableHtml(deals) {
   const rows = deals.map((deal) => `<tr class="click" data-action="open-deal" data-id="${esc(deal.id)}">
-    <td>${esc(customerName(state.lists, deal.customerId))}</td>
+    <td class="company-cell"><span>${esc(customerName(state.lists, deal.customerId))}</span><button class="icon-btn rename-btn" type="button" data-action="rename-company" data-id="${esc(deal.id)}" title="تعديل اسم الشركة" aria-label="تعديل اسم الشركة"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path fill="currentColor" d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></svg></button></td>
     <td>${esc(trackMeta(deal.track).name)}</td>
     <td>${esc((stageById(state.lists, deal.stageId) || {}).name || "")}</td>
     <td>${esc(waitingLabel(deal, state.lists))}</td>
     <td>${esc(priorityName(deal.priority))}</td>
-    <td>${esc(money(balanceOf(deal)))}</td>
-    <td>${esc(daysLabel(daysInStage(deal, todayISO())))}</td>
+    ${vatCellsHtml(deal)}
+    <td class="num">${esc(money(balanceOf(deal)))}</td>
+    <td class="num">${esc(daysLabel(daysInStage(deal, todayISO())))}</td>
     <td>${deal.needsReview ? "للمراجعة" : ""}${deal.stageToConfirm ? " · أكّد" : ""}</td>
   </tr>`).join("");
-  return `<div class="table-wrap"><table><thead><tr><th>العميل</th><th>المسار</th><th>المرحلة</th><th>بانتظار</th><th>الأولوية</th><th>المتبقي</th><th>في المرحلة</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>العميل</th><th>المسار</th><th>المرحلة</th><th>بانتظار</th><th>الأولوية</th><th>السعر قبل الضريبة</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة</th><th>المتبقي</th><th>في المرحلة</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
 
 function prospectsHtml() {
@@ -630,7 +874,7 @@ function reportHtml() {
   const open = state.deals.filter((deal) => !isClosed(deal, lists));
   const invoiced = open.filter((deal) => { const o = orderOf(deal.stageId); return o >= invoiceOrder && o < deliverOrder; });
   const delivered = state.deals.filter((deal) => { const o = orderOf(deal.stageId); return o >= deliverOrder; });
-  const sumPrice = (arr) => arr.reduce((sum, deal) => sum + (numOrNull(deal.price) || 0), 0);
+  const sumPrice = (arr) => arr.reduce((sum, deal) => sum + (dealPriceBefore(deal) || 0), 0);
   const pipeline = Math.round(k.weighted) + (k.confirmedBalance || 0);
   const kpis = [
     ["ديلات مؤكدة", String(k.confirmedCount), money(k.confirmedValue)],
@@ -643,11 +887,11 @@ function reportHtml() {
   const dealRows = model.allDealRows.map((row) => `<tr>
       <td>${esc(row.customer)}</td><td>${esc(row.track)}</td>
       <td>${stageBadgeHtml(row.deal)}</td>
-      <td class="num">${esc(money(row.price))}</td><td class="num">${esc(money(row.paid))}</td><td class="num">${esc(money(row.balance))}</td>
-      <td>${esc(formatDate(row.expectedInvoice))}</td><td class="waiting">${esc(row.waiting)}</td><td class="num">${esc(String(row.days))}</td></tr>`).join("") || `<tr><td colspan="9">لا ديلات.</td></tr>`;
+      ${vatCellsHtml(row.deal)}<td class="num">${esc(money(row.paid))}</td><td class="num">${esc(money(row.balance))}</td>
+      <td>${esc(formatDate(row.expectedInvoice))}</td><td class="waiting">${esc(row.waiting)}</td><td class="num">${esc(String(row.days))}</td></tr>`).join("") || `<tr><td colspan="11">لا ديلات.</td></tr>`;
   const prospectRows = model.prospects.map((row) => `<tr><td>${esc(row.customer)}</td><td class="num">${esc(String(row.probability))}%</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td><td>${esc(row.closeMonth ? monthLabel(row.closeMonth) : "—")}</td><td>${esc(formatDate(row.followUp))}</td></tr>`).join("") || `<tr><td colspan="6">لا محتملون نشطون.</td></tr>`;
 
-  const stageRows = model.stageSummary.map((row) => `<tr><td><span class="stage-badge"><span class="sb-label">${esc(row.label)}</span></span></td><td class="num">${row.count}</td><td class="num">${row.trucks}</td><td class="num">${esc(money(row.price))}</td><td class="num">${esc(money(row.balance))}</td></tr>`).join("") || `<tr><td colspan="5">لا بيانات.</td></tr>`;
+  const stageRows = model.stageSummary.map((row) => `<tr><td><span class="stage-badge"><span class="sb-label">${esc(row.label)}</span></span></td><td class="num">${row.count}</td><td class="num">${row.trucks}</td>${(() => { const v = vatTotals(state.deals.filter((d) => d.stageId === row.stageId)); return `<td class="num">${esc(money(v.before))}</td><td class="num">${esc(money(v.vat))}</td><td class="num">${esc(money(v.total))}</td>`; })()}<td class="num">${esc(money(row.balance))}</td></tr>`).join("") || `<tr><td colspan="7">لا بيانات.</td></tr>`;
   const monthRows = model.forecastMonths.map((row) => `<tr><td>${esc(row.label)}</td><td class="num">${row.count}</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td></tr>`).join("") || `<tr><td colspan="4">لا محتملون.</td></tr>`;
   const probRows = model.forecastProbabilities.map((row) => `<tr><td class="num">${esc(String(row.probability))}%</td><td class="num">${row.count}</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td></tr>`).join("") || `<tr><td colspan="4">لا محتملون.</td></tr>`;
 
@@ -666,10 +910,10 @@ function reportHtml() {
       <section class="kpis report-kpis">${kpis}</section>
 
       <h2>الديلات حسب المرحلة</h2>
-      <div class="table-wrap"><table class="rt"><thead><tr><th>المرحلة</th><th>عدد الديلات</th><th>الشاحنات</th><th>القيمة (ر.س)</th><th>المتبقي (ر.س)</th></tr></thead><tbody>${stageRows}</tbody></table></div>
+      <div class="table-wrap"><table class="rt"><thead><tr><th>المرحلة</th><th>عدد الديلات</th><th>الشاحنات</th><th>السعر قبل الضريبة</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة</th><th>المتبقي (ر.س)</th></tr></thead><tbody>${stageRows}</tbody></table></div>
 
       <h2>تفاصيل الديلات</h2>
-      <div class="table-wrap"><table class="rt"><thead><tr><th>العميل</th><th>المسار</th><th>المرحلة</th><th>السعر</th><th>المدفوع</th><th>المتبقي</th><th>توقع الفاتورة</th><th>بانتظار</th><th>أيام</th></tr></thead><tbody>${dealRows}</tbody></table></div>
+      <div class="table-wrap"><table class="rt"><thead><tr><th>العميل</th><th>المسار</th><th>المرحلة</th><th>السعر قبل الضريبة</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة</th><th>المدفوع</th><th>المتبقي</th><th>توقع الفاتورة</th><th>بانتظار</th><th>أيام</th></tr></thead><tbody>${dealRows}</tbody></table></div>
 
       <h2>العملاء المحتملون</h2>
       <div class="table-wrap"><table class="rt"><thead><tr><th>العميل</th><th>الاحتمال</th><th>القيمة</th><th>المرجحة</th><th>الإغلاق</th><th>المتابعة</th></tr></thead><tbody>${prospectRows}</tbody></table></div>
@@ -800,7 +1044,7 @@ function dealViewHtml() {
   const nav = neighbors(deal, state.lists);
   const progress = docProgress(deal);
   const vins = (deal.trucks || []).map((truck) => truck.vin).filter(Boolean);
-  const trucks = (deal.trucks || []).map((truck) => `<li><b>${esc(truck.vin || "بدون هيكل")}</b> · ${esc(truck.model || "")} ${esc(truck.year || "")} · ${esc(listName(state.lists.locations, truck.locationId, ""))} · ${esc(listName(state.lists.ctStatuses, truck.ctStatusId, ""))}
+  const trucks = (deal.trucks || []).map((truck) => `<li><b>${esc(truck.vin || "بدون هيكل")}</b> · ${truck.truckType ? esc(truck.truckType) + " · " : ""}${esc(truck.model || "")} ${esc(truck.year || "")} · ${esc(listName(state.lists.locations, truck.locationId, ""))} · ${esc(listName(state.lists.ctStatuses, truck.ctStatusId, ""))}
     ${truck.vin ? `<button type="button" data-action="copy" data-text="${esc(truck.vin)}">نسخ</button>` : ""}</li>`).join("");
   const docs = groupedDocs(deal);
   const activity = (deal.activity || []).slice().reverse().map((item) => `<li><b>${esc(formatWhen(item.at))}</b><br>${esc(item.text)}</li>`).join("") || "<li>لا سجل بعد.</li>";
@@ -828,7 +1072,8 @@ function dealViewHtml() {
     </div>
     <h3>الشاحنات ${vins.length ? `<button class="btn" type="button" data-action="copy" data-text="${esc(vins.join("\n"))}">نسخ الهياكل</button>` : ""}</h3>
     <ul>${trucks}</ul>
-    <p>السعر ${esc(money(numOrNull(deal.price)))} · المدفوع ${esc(money(numOrNull(deal.amountPaid)))} · المتبقي ${esc(money(balanceOf(deal)))}</p>
+    <p>السعر ${esc(money(dealPriceBefore(deal)))} · المدفوع ${esc(money(numOrNull(deal.amountPaid)))} · المتبقي ${esc(money(balanceOf(deal)))}</p>
+    ${dealVatLinesHtml(deal)}
     <p class="muted">${deal.transport === "public" ? "نقل عام — 1,300 ر.س" : deal.transport === "private" ? "نقل خاص — 700 ر.س" : "نوع النقل غير محدد"} · ${esc(deal.contact || "")}</p>
     <h3>المستندات ${progress.done}/${progress.total}</h3>
     <div class="progress" data-progress><span style="width:${progress.total ? Math.round(100 * progress.done / progress.total) : 0}%"></span></div>
@@ -862,11 +1107,13 @@ function dealFormHtml() {
     <div class="grid">
       <label class="field"><span>رقم الهيكل</span><input data-field="vin" data-truck="${esc(truck.id)}" value="${esc(truck.vin)}" autocapitalize="characters"></label>
       <label class="field"><span>رقم الستوك</span><input data-field="stockNo" data-truck="${esc(truck.id)}" value="${esc(truck.stockNo)}"></label>
-      <label class="field"><span>الموديل</span><input data-field="model" data-truck="${esc(truck.id)}" value="${esc(truck.model)}"></label>
+      ${truckTypeFieldHtml(truck)}
+      ${truckModelFieldHtml(truck)}
       <label class="field"><span>السنة</span><input data-field="year" data-truck="${esc(truck.id)}" value="${esc(truck.year)}"></label>
       <label class="field"><span>الموقع</span><select data-field="locationId" data-truck="${esc(truck.id)}">${selectList("locations", truck.locationId, "الموقع")}</select></label>
       <label class="field"><span>C.T</span><select data-field="ctStatusId" data-truck="${esc(truck.id)}">${selectList("ctStatuses", truck.ctStatusId, "الحالة")}</select></label>
       <label class="field span-2"><span>تفاصيل</span><input data-field="details" data-truck="${esc(truck.id)}" value="${esc(truck.details)}"></label>
+      ${truckVatFieldsHtml(truck)}
     </div>
     <p class="muted">${esc(vinWarn(truck.vin, deal.id))}</p></div>`).join("");
   const errors = ui.formErrors.length ? `<div class="errors">${ui.formErrors.map(esc).join("<br>")}</div>` : "";
@@ -885,7 +1132,7 @@ function dealFormHtml() {
         <label class="pill ${deal.transport === "public" ? "hot" : ""}"><input type="radio" name="transport" data-field="transport" value="public" ${deal.transport === "public" ? "checked" : ""}>عام 1,300</label>
         <label class="pill ${deal.transport === "private" ? "hot" : ""}"><input type="radio" name="transport" data-field="transport" value="private" ${deal.transport === "private" ? "checked" : ""}>خاص 700</label>
       </div></div>
-      <label class="field"><span>السعر</span><input data-field="price" inputmode="decimal" value="${esc(deal.price)}"></label>
+      ${vatFieldsHtml(deal)}
       <label class="field"><span>المدفوع</span><input data-field="amountPaid" inputmode="decimal" value="${esc(deal.amountPaid)}"></label>
       <p class="span-2">المتبقي <b id="live-balance">${esc(money(balanceOf(deal)))}</b></p>
       <label class="field"><span>تاريخ الدفعة</span><input data-field="paymentDate" type="date" value="${esc(deal.paymentDate)}"></label>
@@ -911,7 +1158,8 @@ function dealFormHtml() {
 function prospectFormHtml() {
   const item = draft;
   const trucks = (item.trucks || []).map((truck) => `<div class="grid truck">
-    <label class="field"><span>النوع / الموديل</span><input data-field="model" data-truck="${esc(truck.id)}" value="${esc(truck.model)}"></label>
+    ${truckTypeFieldHtml(truck)}
+    ${truckModelFieldHtml(truck)}
     <label class="field"><span>الكمية</span><input data-field="qty" data-truck="${esc(truck.id)}" value="${esc(truck.qty)}"></label>
     <label class="field"><span>السنة</span><input data-field="year" data-truck="${esc(truck.id)}" value="${esc(truck.year)}"></label>
   </div>`).join("");
@@ -965,6 +1213,11 @@ function renderModal() {
     const remoteDeals = Array.isArray(remote.deals) ? remote.deals.length : 0;
     el.hidden = false;
     el.innerHTML = `<div class="modal-card"><h3>تعارض في المزامنة</h3><p>نسخة أخرى حُفظت ${esc(formatWhen(ui.conflict.updatedAt))} وفيها ${remoteDeals} ديل. نسخة هذا الجهاز فيها ${state.deals.length} ديل ولن تُستبدل وحدها.</p><div class="inline"><button class="btn primary" type="button" data-action="keep-mine">الإبقاء على هذا الجهاز</button><button class="btn" type="button" data-action="take-server">أخذ نسخة السيرفر</button><button class="btn" type="button" data-action="conflict-later">لاحقاً</button></div></div>`;
+    return;
+  }
+  if (ui.rename) {
+    el.hidden = false;
+    el.innerHTML = renameCompanyHtml();
     return;
   }
   if (ui.confirm) {
@@ -1041,13 +1294,22 @@ function saveDeal() {
   syncDraft();
   ui.formErrors = [];
   if (!draft.customerId) ui.formErrors.push("اختر العميل أو أضف شركة.");
-  draft.trucks = (draft.trucks || []).filter((truck) => String(truck.vin || "").trim() || String(truck.model || "").trim());
+  draft.trucks = (draft.trucks || []).filter((truck) => String(truck.vin || "").trim() || String(truck.model || "").trim() || numOrNull(truck.price) !== null);
   draft.trucks.forEach((truck) => { truck.vin = String(truck.vin || "").trim().toUpperCase(); });
   if (!draft.trucks.length) ui.formErrors.push("أضف شاحنة واحدة على الأقل برقم هيكل أو موديل.");
   if (ui.formErrors.length) { renderDrawer(); return; }
-  ["price", "amountPaid"].forEach((key) => {
+  ["price", "amountPaid", "vat"].forEach((key) => {
     if (draft[key] === "" || draft[key] === null || draft[key] === undefined) draft[key] = "";
     else draft[key] = Number(draft[key]);
+  });
+  if (draft.vat === "" || !draft.vatManual || !Number.isFinite(draft.vat)) { draft.vat = ""; draft.vatManual = false; }
+  draft.trucks.forEach((truck) => {
+    ["price", "vat"].forEach((key) => {
+      if (truck[key] === "" || truck[key] === null || truck[key] === undefined) truck[key] = "";
+      else truck[key] = Number(truck[key]);
+      if (!Number.isFinite(truck[key])) truck[key] = "";
+    });
+    if (truck.vat === "" || !truck.vatManual) { truck.vat = ""; truck.vatManual = false; }
   });
   const now = new Date().toISOString();
   const existing = state.deals.find((item) => item.id === draft.id);
@@ -1579,6 +1841,17 @@ function onClick(event) {
     return;
   }
   if (action === "export-xlsx") { exportDealsWorkbook(); return; }
+  if (action === "deals-list-pdf") { printDealsListReport(); return; }
+  if (action === "rename-company") { openRenameCompany(id); return; }
+  if (action === "rename-save") { saveRenameCompany(); return; }
+  if (action === "rename-cancel") { ui.rename = null; renderModal(); return; }
+  if (action === "vat-copy") { const t = document.getElementById(el.dataset.target); copyText(t ? (t.dataset.raw || "") : ""); return; }
+  if (action === "vat-reset") { if (draft) { draft.vat = ""; draft.vatManual = false; refreshVatLive(); } return; }
+  if (action === "truck-vat-reset") {
+    const truck = draft && (draft.trucks || []).find((t) => t.id === el.dataset.truck);
+    if (truck) { truck.vat = ""; truck.vatManual = false; refreshTruckVatLive(truck.id); }
+    return;
+  }
   if (action === "export-report") { exportReportWorkbook(); return; }
   if (action === "print-report") { window.print(); return; }
   if (action === "export-json") { exportJson(); return; }
@@ -1778,7 +2051,30 @@ function onInput(event) {
     syncDraft();
     const balance = document.getElementById("live-balance");
     if (balance) balance.textContent = money(balanceOf(draft));
+    if (event.target.dataset.field === "price") {
+      if (event.target.dataset.truck) refreshTruckVatLive(event.target.dataset.truck);
+      else refreshVatLive();
+    }
   }
+  if (event.target.hasAttribute && event.target.hasAttribute("data-vat-input") && draft) {
+    const v = event.target.value.trim();
+    if (v === "") { draft.vat = ""; draft.vatManual = false; refreshVatLive("vat"); refreshVatLive(); }
+    else { draft.vat = v; draft.vatManual = true; refreshVatLive("vat"); }
+  }
+  if (event.target.dataset && event.target.dataset.truckVat && draft) {
+    const truck = (draft.trucks || []).find((t) => t.id === event.target.dataset.truckVat);
+    if (truck) {
+      const v = event.target.value.trim();
+      if (v === "") { truck.vat = ""; truck.vatManual = false; refreshTruckVatLive(truck.id); }
+      else { truck.vat = v; truck.vatManual = true; refreshTruckVatLive(truck.id, "vat"); }
+    }
+  }
+  if (event.target.dataset && event.target.dataset.truckTypeCustom && draft) {
+    const truck = (draft.trucks || []).find((t) => t.id === event.target.dataset.truckTypeCustom);
+    if (truck) truck.truckType = event.target.value.trim();
+  }
+  if (event.target.id === "vat-calc-amount") updateVatCalc();
+  if (event.target.id === "rename-company-input" && ui.rename) ui.rename.value = event.target.value;
 }
 function onChange(event) {
   const target = event.target;
@@ -1797,6 +2093,11 @@ function onChange(event) {
     renderDrawer();
     return;
   }
+  else if (target.dataset.truckType !== undefined && draft) {
+    applyTruckTypeSelect(target);
+    return;
+  }
+  else if (target.id === "vat-calc-mode-add" || target.id === "vat-calc-mode-extract") { updateVatCalc(); return; }
   else if (target.dataset.toggleCheck) {
     const deal = state.deals.find((item) => item.id === target.dataset.id);
     if (!deal.checks) deal.checks = {};
@@ -1884,7 +2185,10 @@ function boot() {
     document.addEventListener("input", onInput);
     document.addEventListener("change", onChange);
     document.addEventListener("submit", onSubmit);
-    document.addEventListener("keydown", (event) => { if (event.key === "Escape") closeDrawer(); });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") { if (ui.rename) { ui.rename = null; renderModal(); return; } closeDrawer(); }
+      if (event.key === "Enter" && event.target && event.target.id === "rename-company-input") { event.preventDefault(); saveRenameCompany(); }
+    });
     setInterval(() => {
       if (document.visibilityState !== "visible" || ui.conflict) return;
       if (ui.panel && ui.panel.type === "deal-edit") return;

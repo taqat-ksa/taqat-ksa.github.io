@@ -115,7 +115,7 @@ function xlGroupBy(items, keyFn) {
 function xlDealTotals(deals) {
   let price = 0, paid = 0, balance = 0, trucks = 0;
   deals.forEach((deal) => {
-    price += numOrNull(deal.price) || 0;
+    price += dealPriceBefore(deal) || 0;
     paid += numOrNull(deal.amountPaid) || 0;
     balance += balanceOf(deal) || 0;
     trucks += (deal.trucks || []).length;
@@ -138,40 +138,44 @@ function buildProfessionalWorkbook(state, day, options) {
   // ===== الملخص =====
   const summaryRows = [];
   const k = summarize(state, day);
-  summaryRows.push(["مؤشرات", "ديلات مؤكدة نشطة", k.confirmedCount, "", k.confirmedValue, k.confirmedPaid, k.confirmedBalance]);
-  summaryRows.push(["مؤشرات", "عملاء محتملون نشطون", k.prospectCount, "", Math.round(k.weighted), "", ""]);
-  summaryRows.push(["", "", "", "", "", "", ""]);
+  const confirmedDeals = state.deals.filter((deal) => !isClosed(deal, lists) && !isHoldStage(lists, deal.stageId));
+  const kv = vatTotals(confirmedDeals);
+  summaryRows.push(["مؤشرات", "ديلات مؤكدة نشطة", k.confirmedCount, "", kv.any ? kv.before : k.confirmedValue, kv.any ? kv.vat : "", kv.any ? kv.total : "", k.confirmedPaid, k.confirmedBalance]);
+  summaryRows.push(["مؤشرات", "عملاء محتملون نشطون", k.prospectCount, "", Math.round(k.weighted), "", "", "", ""]);
+  summaryRows.push(["", "", "", "", "", "", "", "", ""]);
 
   const stageOrder = (lists.stages || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
   stageOrder.forEach((stage) => {
     const group = openDeals.filter((deal) => deal.stageId === stage.id);
     if (!group.length) return;
     const t = xlDealTotals(group);
-    summaryRows.push(["حسب المرحلة", stageShortLabel(lists, stage.id), t.count, t.trucks, t.price, t.paid, t.balance]);
+    summaryRows.push(["حسب المرحلة", stageShortLabel(lists, stage.id), t.count, t.trucks, vatTotals(group).before, vatTotals(group).vat, vatTotals(group).total, t.paid, t.balance]);
   });
-  summaryRows.push(["", "", "", "", "", "", ""]);
+  summaryRows.push(["", "", "", "", "", "", "", "", ""]);
   xlGroupBy(openDeals, (deal) => listName(lists.paymentTypes, deal.paymentTypeId, "غير محدد")).forEach((group, key) => {
     const t = xlDealTotals(group);
-    summaryRows.push(["حسب نوع الدفع", key, t.count, t.trucks, t.price, t.paid, t.balance]);
+    summaryRows.push(["حسب نوع الدفع", key, t.count, t.trucks, vatTotals(group).before, vatTotals(group).vat, vatTotals(group).total, t.paid, t.balance]);
   });
-  summaryRows.push(["", "", "", "", "", "", ""]);
+  summaryRows.push(["", "", "", "", "", "", "", "", ""]);
   xlGroupBy(openDeals, (deal) => deal.track === "cash" ? "كاش" : listName(lists.financeCompanies, deal.financeCompanyId, trackMeta(deal.track).name)).forEach((group, key) => {
     const t = xlDealTotals(group);
-    summaryRows.push(["حسب جهة التمويل", key, t.count, t.trucks, t.price, t.paid, t.balance]);
+    summaryRows.push(["حسب جهة التمويل", key, t.count, t.trucks, vatTotals(group).before, vatTotals(group).vat, vatTotals(group).total, t.paid, t.balance]);
   });
-  summaryRows.push(["", "", "", "", "", "", ""]);
+  summaryRows.push(["", "", "", "", "", "", "", "", ""]);
   ["high", "medium", "low"].forEach((p) => {
     const group = openDeals.filter((deal) => (deal.priority || "medium") === p);
     if (!group.length) return;
     const t = xlDealTotals(group);
-    summaryRows.push(["حسب الأولوية", priorityName(p), t.count, t.trucks, t.price, t.paid, t.balance]);
+    summaryRows.push(["حسب الأولوية", priorityName(p), t.count, t.trucks, vatTotals(group).before, vatTotals(group).vat, vatTotals(group).total, t.paid, t.balance]);
   });
   xlAddTable(wb, "الملخص", [
     { header: "التصنيف", width: 18 },
     { header: "البند", width: 30 },
     { header: "عدد الديلات", width: 13, type: "int" },
     { header: "عدد الشاحنات", width: 13, type: "int" },
-    { header: "القيمة (ر.س)", width: 16, type: "money" },
+    { header: "السعر قبل الضريبة", width: 18, type: "money" },
+    { header: "ضريبة القيمة المضافة 15%", width: 18, type: "money" },
+    { header: "الإجمالي شامل الضريبة", width: 18, type: "money" },
     { header: "المدفوع (ر.س)", width: 16, type: "money" },
     { header: "المتبقي (ر.س)", width: 16, type: "money" },
   ], summaryRows, day, "ملخص");
@@ -191,7 +195,9 @@ function buildProfessionalWorkbook(state, day, options) {
       listName(lists.paymentTypes, deal.paymentTypeId, ""),
       deal.track === "cash" ? "" : listName(lists.financeCompanies, deal.financeCompanyId, ""),
       contact ? contact.name : "",
-      xlNum(deal.price),
+      vatBreakdown(deal).before,
+      vatBreakdown(deal).vat,
+      vatBreakdown(deal).total,
       xlNum(deal.amountPaid),
       balanceOf(deal),
       deal.holdExpiry || "",
@@ -213,7 +219,9 @@ function buildProfessionalWorkbook(state, day, options) {
     { header: "نوع الدفع", width: 15 },
     { header: "جهة التمويل", width: 18 },
     { header: "جهة اتصال الراجحي", width: 18 },
-    { header: "السعر (ر.س)", width: 14, type: "money" },
+    { header: "السعر قبل الضريبة", width: 16, type: "money" },
+    { header: "ضريبة القيمة المضافة 15%", width: 18, type: "money" },
+    { header: "الإجمالي شامل الضريبة", width: 18, type: "money" },
     { header: "المدفوع (ر.س)", width: 14, type: "money" },
     { header: "المتبقي (ر.س)", width: 14, type: "money" },
     { header: "انتهاء الحجز", width: 13, type: "date" },
@@ -234,11 +242,15 @@ function buildProfessionalWorkbook(state, day, options) {
         xlStageText(lists, deal),
         truck.vin || "",
         truck.stockNo || "",
+        truck.truckType || "",
         truck.model || "",
         truck.year || "",
         truck.color || "",
         listName(lists.locations, truck.locationId, ""),
         listName(lists.ctStatuses, truck.ctStatusId, ""),
+        truckVatBreakdown(truck).before,
+        truckVatBreakdown(truck).vat,
+        truckVatBreakdown(truck).total,
       ]);
     });
   });
@@ -248,11 +260,15 @@ function buildProfessionalWorkbook(state, day, options) {
     { header: "المرحلة", width: 16 },
     { header: "رقم الهيكل", width: 22 },
     { header: "رقم الستوك", width: 14 },
+    { header: "نوع الشاحنة", width: 22 },
     { header: "الموديل", width: 18 },
     { header: "السنة", width: 10 },
     { header: "اللون", width: 12 },
     { header: "الموقع", width: 14 },
     { header: "C.T", width: 13 },
+    { header: "سعر الشاحنة قبل الضريبة", width: 18, type: "money" },
+    { header: "ضريبة القيمة المضافة 15%", width: 18, type: "money" },
+    { header: "الإجمالي شامل الضريبة", width: 18, type: "money" },
   ], truckRows, day, "الشاحنات");
 
   // ===== المحتملين =====
@@ -342,4 +358,118 @@ async function downloadProfessionalWorkbook(state, day, options) {
   link.download = "Juffali-Deals-WR-MA-" + day + ".xlsx";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+
+/* ===== تقرير PDF لقائمة الديلات (نفس تنسيق تقرير المدير: طباعة المتصفح ← «حفظ كـ PDF») ===== */
+const DL_OWNER = "محمد الصمادي · WR - MA · جدة";
+
+function dlEsc(value) {
+  if (typeof esc === "function") return esc(value);
+  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+function dlMoney(value) {
+  const n = numOrNull(value);
+  return n === null ? "—" : money(n);
+}
+function dlDate(iso) {
+  if (!iso) return "—";
+  const raw = String(iso).slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : dlEsc(raw);
+}
+function dealsListPdfFilename(day) {
+  return "Juffali-Deals-WR-MA-" + day;
+}
+function dlFiltersText(filters) {
+  const f = filters || [];
+  return f.length ? f.join(" · ") : "كل الديلات المعروضة (بدون تصفية)";
+}
+/*
+  options: { deals, day, filters: [labels], includeClosed }
+*/
+
+function dlAmount(value) {
+  const n = numOrNull(value);
+  return n === null ? "—" : MONEY.format(Number(n));
+}
+function buildDealsListReportHtml(state, options) {
+  const opts = options || {};
+  const lists = state.lists;
+  const day = opts.day || todayISO();
+  const deals = (opts.deals || state.deals).slice();
+  const totals = xlDealTotals(deals);
+  const hasValues = deals.some((deal) => dealPriceBefore(deal) !== null || numOrNull(deal.amountPaid) !== null);
+  const vt = vatTotals(deals);
+  const vcell = (b) => `<td class="num">${dlEsc(dlAmount(b.before))}</td><td class="num">${dlEsc(dlAmount(b.vat))}</td><td class="num">${dlEsc(dlAmount(b.total))}</td>`;
+
+  const kpis = [
+    ["عدد الديلات", String(totals.count), ""],
+    ["عدد الشاحنات", String(totals.trucks), ""],
+  ];
+  if (hasValues) {
+    kpis.push(["السعر قبل الضريبة", money(vt.before), ""]);
+    kpis.push([`ضريبة القيمة المضافة ${Math.round(VAT_RATE * 100)}%`, money(vt.vat), ""]);
+    kpis.push(["الإجمالي شامل الضريبة", money(vt.total), ""]);
+    kpis.push(["المدفوع", money(totals.paid), ""]);
+    kpis.push(["المتبقي", money(totals.balance), ""]);
+  }
+  const kpiHtml = kpis.map(([label, value, sub]) => `<article class="kpi"><span>${dlEsc(label)}</span><strong>${dlEsc(value)}</strong>${sub ? `<em>${dlEsc(sub)}</em>` : ""}</article>`).join("");
+
+  const stageOrder = (lists.stages || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  const stageRows = [];
+  stageOrder.forEach((stage) => {
+    const group = deals.filter((deal) => deal.stageId === stage.id);
+    if (!group.length) return;
+    const t = xlDealTotals(group);
+    stageRows.push(`<tr><td><span class="stage-badge"><span class="sb-label">${dlEsc(stageShortLabel(lists, stage.id))}</span></span></td><td class="num">${t.count}</td><td class="num">${t.trucks}</td>${hasValues ? vcell(vatTotals(group)) + `<td class="num">${dlEsc(dlAmount(t.balance))}</td>` : ""}</tr>`);
+  });
+  const unknownStage = deals.filter((deal) => !stageById(lists, deal.stageId));
+  if (unknownStage.length) {
+    const t = xlDealTotals(unknownStage);
+    stageRows.push(`<tr><td>مرحلة غير محددة</td><td class="num">${t.count}</td><td class="num">${t.trucks}</td>${hasValues ? vcell(vatTotals(unknownStage)) + `<td class="num">${dlEsc(dlAmount(t.balance))}</td>` : ""}</tr>`);
+  }
+
+  const rows = deals.map((deal, index) => {
+    const trucks = deal.trucks || [];
+    const vins = trucks.map((t) => t.vin).filter(Boolean);
+    const models = [...new Set(trucks.map((t) => [t.truckType, [t.model, t.year].filter(Boolean).join(" ")].filter(Boolean).join(" · ")).filter(Boolean))];
+    const c = stageCompact(lists, deal);
+    const stageDate = deal.stageEnteredAt ? dlDate(deal.stageEnteredAt) : "—";
+    const extraDates = [];
+    if (deal.expectedInvoiceDate) extraDates.push("توقع الفاتورة: " + dlDate(deal.expectedInvoiceDate));
+    if (deal.holdExpiry) extraDates.push("انتهاء الحجز: " + dlDate(deal.holdExpiry));
+    return `<tr>
+      <td class="num">${index + 1}</td>
+      <td class="dl-company">${dlEsc(customerName(lists, deal.customerId))}</td>
+      <td class="num">${trucks.length}</td>
+      <td class="dl-vins" dir="ltr">${vins.length ? vins.map((v) => dlEsc(v)).join("<br>") : "—"}</td>
+      <td>${models.length ? models.map((m) => dlEsc(m)).join("<br>") : "—"}</td>
+      <td>${dlEsc(trackMeta(deal.track).name)}</td>
+      <td class="dl-stage"><span class="stage-badge"><span class="sb-label">${dlEsc(c.label)}</span></span>${c.progress ? `<div class="sb-prog dl-prog">${dlEsc(c.progress)}</div>` : ""}</td>
+      <td class="num">${dlEsc(stageDate)}${extraDates.length ? `<div class="dl-sub">${extraDates.map(dlEsc).join("<br>")}</div>` : ""}</td>
+      ${hasValues ? vcell(vatBreakdown(deal)) + `<td class="num">${dlEsc(dlAmount(deal.amountPaid))}</td><td class="num">${dlEsc(dlAmount(balanceOf(deal)))}</td>` : ""}
+    </tr>`;
+  }).join("") || `<tr><td colspan="${hasValues ? 13 : 8}">لا توجد ديلات مطابقة.</td></tr>`;
+
+  return `<article class="paper report deals-list-report" id="deals-list-report">
+    <header class="report-head">
+      <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
+      <div class="report-meta">
+        <h1>قائمة الديلات — تقرير</h1>
+        <p><strong>${dlEsc(DL_OWNER)}</strong> · التاريخ: ${dlEsc(formatDate(day))}</p>
+      </div>
+    </header>
+    <div class="report-accent"></div>
+    <p class="dl-filters">النطاق: ${dlEsc(dlFiltersText(opts.filters))}</p>
+    <section class="kpis report-kpis dl-kpis">${kpiHtml}</section>
+
+    <h2>الديلات حسب المرحلة</h2>
+    <div class="table-wrap"><table class="rt dl-stages"><thead><tr><th>المرحلة</th><th>عدد الديلات</th><th>الشاحنات</th>${hasValues ? "<th>السعر قبل الضريبة (ر.س)</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة (ر.س)</th><th>المتبقي (ر.س)</th>" : ""}</tr></thead><tbody>${stageRows.join("") || `<tr><td colspan="${hasValues ? 5 : 3}">لا بيانات.</td></tr>`}</tbody></table></div>
+
+    <h2 class="dl-details-head">تفاصيل الديلات (${deals.length})</h2>
+    <div class="table-wrap"><table class="rt dl-deals">${hasValues ? `<colgroup><col style="width:3%"><col style="width:12%"><col style="width:4%"><col style="width:14%"><col style="width:10%"><col style="width:6%"><col style="width:8%"><col style="width:8%"><col style="width:9.5%"><col style="width:7%"><col style="width:8.5%"><col style="width:5%"><col style="width:5%"></colgroup>` : `<colgroup><col style="width:4%"><col style="width:20%"><col style="width:8%"><col style="width:20%"><col style="width:16%"><col style="width:9%"><col style="width:12%"><col style="width:11%"></colgroup>`}<thead><tr>
+      <th>#</th><th>الشركة / العميل</th><th>الشاحنات</th><th>أرقام الهياكل (VIN)</th><th>الموديل</th><th>المسار</th><th>المرحلة</th><th>تاريخ المرحلة</th>${hasValues ? "<th>السعر قبل الضريبة (ر.س)</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة (ر.س)</th><th>المدفوع (ر.س)</th><th>المتبقي (ر.س)</th>" : ""}
+    </tr></thead><tbody>${rows}</tbody></table></div>
+    <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · WR - MA</span></footer>
+  </article>`;
 }

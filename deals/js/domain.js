@@ -37,8 +37,18 @@ function numOrNull(value) {
   return Number.isFinite(n) ? n : null;
 }
 
+// السعر قبل الضريبة المعتمد للديل: مجموع أسعار الشاحنات إن وُجدت، وإلا سعر الديل.
+function dealPriceBefore(deal) {
+  const trucks = ((deal && deal.trucks) || []).filter(truckHasVatData);
+  if (trucks.length) {
+    let before = 0;
+    trucks.forEach((truck) => { before += truckVatBreakdown(truck).before || 0; });
+    return round2(before);
+  }
+  return numOrNull(deal && deal.price);
+}
 function balanceOf(deal) {
-  const price = numOrNull(deal && deal.price);
+  const price = dealPriceBefore(deal);
   if (price === null) return null;
   const paid = numOrNull(deal.amountPaid) || 0;
   return Math.round((price - paid) * 100) / 100;
@@ -188,6 +198,8 @@ function blankDeal(partial) {
     financeContactId: "",
     transport: "",
     price: "",
+    vat: "",
+    vatManual: false,
     amountPaid: "",
     paymentDate: "",
     balanceDueDate: "",
@@ -250,7 +262,13 @@ function blankTruck(partial) {
     locationId: "loc-yard-jed",
     ctStatusId: "ct-ok",
     details: "",
+    truckType: "",
   }, partial || {});
+}
+
+/* ضريبة كل شاحنة: truck.vat فارغ → 15% من سعر الشاحنة؛ truck.vatManual → قيمة يدوية. */
+function truckVatBreakdown(truck) {
+  return dealLevelVat(truck ? { price: truck.price, vat: truck.vat, vatManual: truck.vatManual } : null);
 }
 
 function normalizeDeal(deal) {
@@ -547,7 +565,7 @@ function summarize(state, today) {
   let balance = 0;
   let hasBalance = false;
   confirmed.forEach((deal) => {
-    const price = numOrNull(deal.price);
+    const price = dealPriceBefore(deal);
     const amount = numOrNull(deal.amountPaid);
     const bal = balanceOf(deal);
     if (price !== null) value += price;
@@ -628,7 +646,7 @@ function reportModel(state, today) {
     customer: customerName(lists, deal.customerId),
     track: trackMeta(deal.track).name,
     stage: (stageById(lists, deal.stageId) || {}).name || "—",
-    price: numOrNull(deal.price),
+    price: dealPriceBefore(deal),
     paid: numOrNull(deal.amountPaid),
     balance: balanceOf(deal),
     expectedInvoice: deal.expectedInvoiceDate || "",
@@ -657,7 +675,7 @@ function reportModel(state, today) {
     customer: customerName(lists, deal.customerId),
     track: trackMeta(deal.track).name,
     stage: stageShortLabel(lists, deal.stageId),
-    price: numOrNull(deal.price),
+    price: dealPriceBefore(deal),
     paid: numOrNull(deal.amountPaid),
     balance: balanceOf(deal),
     expectedInvoice: deal.expectedInvoiceDate || "",
@@ -667,10 +685,11 @@ function reportModel(state, today) {
   const stageSummary = (lists.stages || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0)).map((stage) => {
     const group = state.deals.filter((deal) => deal.stageId === stage.id);
     return {
+      stageId: stage.id,
       label: stageShortLabel(lists, stage.id),
       count: group.length,
       trucks: group.reduce((sum, deal) => sum + (deal.trucks || []).length, 0),
-      price: group.reduce((sum, deal) => sum + (numOrNull(deal.price) || 0), 0),
+      price: group.reduce((sum, deal) => sum + (dealPriceBefore(deal) || 0), 0),
       balance: group.reduce((sum, deal) => sum + (balanceOf(deal) || 0), 0),
     };
   }).filter((row) => row.count > 0);
@@ -692,7 +711,7 @@ function reportModel(state, today) {
 }
 
 function exportDealTable(deals, lists, today) {
-  const header = ["#", "العميل", "المسار", "المرحلة", "الأولوية", "المسؤول", "جهة اتصال الراجحي", "السعر", "المدفوع", "المتبقي", "انتهاء الحجز", "أيام في المرحلة", "التذكير التالي", "ملاحظات"];
+  const header = ["#", "العميل", "المسار", "المرحلة", "الأولوية", "المسؤول", "جهة اتصال الراجحي", "السعر قبل الضريبة", "ضريبة القيمة المضافة 15%", "الإجمالي شامل الضريبة", "المدفوع", "المتبقي", "انتهاء الحجز", "أيام في المرحلة", "التذكير التالي", "ملاحظات"];
   const rows = [header];
   deals.forEach((deal, index) => {
     const contact = byId(lists.financeContacts, deal.financeContactId);
@@ -704,7 +723,9 @@ function exportDealTable(deals, lists, today) {
       priorityName(deal.priority),
       listName(lists.people, deal.responsibleId, ""),
       contact ? contact.name : "",
-      numOrNull(deal.price) === null ? "" : numOrNull(deal.price),
+      dealPriceBefore(deal) === null ? "" : dealPriceBefore(deal),
+      (() => { const v = vatBreakdown(deal); return v.vat === null ? "" : v.vat; })(),
+      (() => { const v = vatBreakdown(deal); return v.total === null ? "" : v.total; })(),
       numOrNull(deal.amountPaid) === null ? "" : numOrNull(deal.amountPaid),
       balanceOf(deal) === null ? "" : balanceOf(deal),
       deal.holdExpiry || "",
@@ -823,4 +844,103 @@ function moveDealStage(deal, stageId, at) {
   deal.updatedAt = now;
   if (!Array.isArray(deal.activity)) deal.activity = [];
   return deal;
+}
+
+/* ===== ضريبة القيمة المضافة (السعودية 15%) =====
+   الأسعار المحفوظة (deal.price) تعني «قبل الضريبة». الضريبة تُخزَّن كمبلغ في deal.vat:
+   - deal.vat فارغ/غير موجود → تُحسب تلقائياً 15% من السعر.
+   - deal.vatManual = true → قيمة أدخلها المستخدم يدوياً وتبقى كما هي. */
+const VAT_RATE = 0.15;
+function round2(n) { return Math.round((Number(n) + Number.EPSILON) * 100) / 100; }
+function truckHasVatData(truck) {
+  return !!truck && (numOrNull(truck.price) !== null || (!!truck.vatManual && numOrNull(truck.vat) !== null));
+}
+// الضريبة على مستوى الديل فقط (حقل السعر + حقل الضريبة في النموذج)، بدون جمع الشاحنات.
+function dealLevelVat(deal) {
+  const before = numOrNull(deal && deal.price);
+  const manual = !!(deal && deal.vatManual) && numOrNull(deal.vat) !== null;
+  if (before === null && !manual) return { before: null, vat: null, total: null, manual: false };
+  const base = before === null ? 0 : before;
+  const vat = manual ? numOrNull(deal.vat) : round2(base * VAT_RATE);
+  return { before: before, vat: round2(vat), total: round2(base + vat), manual: manual };
+}
+function vatBreakdown(deal) {
+  const trucks = ((deal && deal.trucks) || []).filter(truckHasVatData);
+  if (trucks.length) {
+    let before = 0, vat = 0, manual = false;
+    trucks.forEach((truck) => {
+      const b = truckVatBreakdown(truck);
+      before += b.before || 0;
+      vat += b.vat || 0;
+      if (b.manual) manual = true;
+    });
+    return { before: round2(before), vat: round2(vat), total: round2(before + vat), manual: manual, fromTrucks: true };
+  }
+  const before = numOrNull(deal && deal.price);
+  const manual = !!(deal && deal.vatManual) && numOrNull(deal.vat) !== null;
+  if (before === null && !manual) return { before: null, vat: null, total: null, manual: false };
+  const base = before === null ? 0 : before;
+  const vat = manual ? numOrNull(deal.vat) : round2(base * VAT_RATE);
+  return { before: before, vat: round2(vat), total: round2(base + vat), manual: manual };
+}
+function vatTotals(deals) {
+  let before = 0, vat = 0, total = 0, any = false;
+  (deals || []).forEach((deal) => {
+    const b = vatBreakdown(deal);
+    if (b.before === null && b.vat === null) return;
+    any = true;
+    before += b.before || 0;
+    vat += b.vat || 0;
+    total += b.total || 0;
+  });
+  return { before: round2(before), vat: round2(vat), total: round2(total), any: any };
+}
+
+/* ===== قوائم جاهزة لنوع الشاحنة والموديل ===== */
+const TRUCK_TYPES = [
+  "رأس تريلا (Tractor Head)",
+  "شاحنة (Rigid/Cargo)",
+  "قلاب (Tipper)",
+  "خلاطة (Mixer)",
+  "صهريج (Tanker)",
+  "دينا (Light Truck)",
+  "شاحنة تبريد (Refrigerated)",
+  "فان / باص (Van/Bus)",
+  "مقطورة (Trailer)",
+];
+const TRUCK_MODELS = [
+  // Mercedes-Benz Actros
+  "Mercedes-Benz Actros 1836", "Mercedes-Benz Actros 1840", "Mercedes-Benz Actros 1841", "Mercedes-Benz Actros 1843",
+  "Mercedes-Benz Actros 1844", "Mercedes-Benz Actros 1845", "Mercedes-Benz Actros 1846", "Mercedes-Benz Actros 1848",
+  "Mercedes-Benz Actros 1851", "Mercedes-Benz Actros 2541", "Mercedes-Benz Actros 2640", "Mercedes-Benz Actros 2641",
+  "Mercedes-Benz Actros 2643", "Mercedes-Benz Actros 2644", "Mercedes-Benz Actros 3340", "Mercedes-Benz Actros 3341",
+  "Mercedes-Benz Actros 3344", "Mercedes-Benz Actros MP4", "Mercedes-Benz Actros MP5",
+  // Arocs
+  "Mercedes-Benz Arocs 3340", "Mercedes-Benz Arocs 4140", "Mercedes-Benz Arocs 4142", "Mercedes-Benz Arocs 4145", "Mercedes-Benz Arocs 4542",
+  // Axor
+  "Mercedes-Benz Axor 1833", "Mercedes-Benz Axor 1840", "Mercedes-Benz Axor 1843", "Mercedes-Benz Axor 2540", "Mercedes-Benz Axor 3340",
+  // Atego
+  "Mercedes-Benz Atego 918", "Mercedes-Benz Atego 1218", "Mercedes-Benz Atego 1223", "Mercedes-Benz Atego 1518",
+  "Mercedes-Benz Atego 1623", "Mercedes-Benz Atego 1624", "Mercedes-Benz Atego 1824",
+  // أخرى
+  "Mercedes-Benz Unimog", "Mercedes-Benz Econic", "Mercedes-Benz Zetros",
+  "FUSO Canter", "FUSO Fighter",
+  // قيم موجودة في شيت الستوك وديلات الموقع
+  "MP5 ACTROS", "MP4 ACTROS", "MB 2040", "MB 3340", "MB 3341 - 6x4", "MB 3350 - 6x4", "MB 4061 - 6x6",
+  "MB Arocs 4140-K", "MB Arocs 4542-K", "Atego 918 L", "Mercedes-Benz Sprinter", "Mercedes-Benz Vito", "MAN TGS",
+];
+// ربط الموديلات بنوع الشاحنة عندما يكون واضحاً (غير ذلك تُعرض كل الموديلات).
+const TRUCK_TYPE_MODEL_HINTS = {
+  "قلاب (Tipper)": ["Arocs", "Axor"],
+  "خلاطة (Mixer)": ["Arocs", "Axor", "Actros"],
+  "صهريج (Tanker)": ["Actros", "Arocs", "Axor"],
+  "دينا (Light Truck)": ["Atego", "Canter", "Fighter"],
+  "فان / باص (Van/Bus)": ["Sprinter", "Vito", "Viano"],
+};
+const TRUCK_OTHER = "__other__";
+function truckModelOptions(type, extra) {
+  const all = [...new Set(TRUCK_MODELS.concat(extra || []).map((m) => String(m || "").trim()).filter(Boolean))];
+  const hints = TRUCK_TYPE_MODEL_HINTS[type];
+  const list = hints ? all.filter((m) => hints.some((h) => m.toLowerCase().includes(h.toLowerCase()))) : all;
+  return (list.length ? list : all).sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
 }
