@@ -10,6 +10,10 @@ const DEFAULT_SETTINGS = {
   balanceWarningDays: 3,
   stageStallDays: 7,
   notifications: false,
+  // رموز البائع الخاصة بي في الستوك (الجديد WR - MJ والقديم WR - MA)
+  myCodes: ["WR - MJ", "WR - MA"],
+  // مدة الحجز الافتراضية (أيام) لتقدير تاريخ انتهاء الحجز إذا لم يذكر الشيت تاريخ الانتهاء
+  reservationDays: 5,
 };
 
 const TRACKS = [

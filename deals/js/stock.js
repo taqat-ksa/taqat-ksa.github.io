@@ -29,8 +29,13 @@
   let msalApp = null;
 
   const e = (v) => (typeof esc === "function" ? esc(v) : String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])));
-  const myCode = () => (S.data && S.data.myCode) || "WR - MA";
-  const isMine = (sp) => String(sp || "").replace(/\s+/g, "") === myCode().replace(/\s+/g, "");
+  // رموز البائع الخاصة بي: قائمة قابلة للتعديل في الإعدادات (الافتراضي WR - MJ و WR - MA). رمز السيرفر myCode يُدمج معها فقط ولا يستبدلها.
+  const serverMyCode = () => (S.data && S.data.myCode) || "";
+  const myCode = () => (typeof myCodeLabel === "function" ? myCodeLabel() : "WR - MJ");
+  const isMine = (sp) => {
+    if (typeof isMySalesCode === "function") return isMySalesCode(sp, typeof state !== "undefined" ? state : null, serverMyCode());
+    return String(sp || "").replace(/\s+/g, "").toUpperCase() === "WR-MJ";
+  };
   function when(iso) {
     if (!iso) return "—";
     const d = new Date(iso);
@@ -539,7 +544,7 @@
   }
 
   function subTabsHtml() {
-    const tabs = [["live", "الشيت المباشر"], ["table", "جدول الستوك"], ["changes", "التغييرات"], ["analysis", "التحليل"]];
+    const tabs = [["live", "الشيت المباشر"], ["table", "جدول الستوك"], ["customers", "الزبائن"], ["reserved", "شاحناتي المحجوزة"], ["changes", "التغييرات"], ["analysis", "التحليل"]];
     return `<div class="sx-tabs" role="tablist">${tabs.map(([id, label]) => `<button type="button" role="tab" class="sx-tab${S.tab === id ? " active" : ""}" data-sx="tab" data-tab="${id}">${label}</button>`).join("")}</div>`;
   }
 
@@ -753,6 +758,8 @@
     if (S.tab === "live") return liveHtml();
     if (S.tab === "table") return tableHtml();
     if (S.tab === "changes") return changesHtml();
+    if (S.tab === "customers") return window.StockViews ? window.StockViews.customersHtml() : "";
+    if (S.tab === "reserved") return window.StockViews ? window.StockViews.reservedHtml() : "";
     return analysisHtml();
   }
   function html() {
@@ -760,7 +767,15 @@
       <div id="sx-status">${msBarHtml()}</div>${subTabsHtml()}<div id="sx-body">${bodyHtml()}</div>`;
   }
   function onStock() { return typeof ui !== "undefined" && ui.gate === "app" && ui.screen === "stock" && document.getElementById("stock-root"); }
+  function paintHomeCard() {
+    const card = document.querySelector(".sv-home");
+    if (!card || !window.StockViews) return;
+    const tmp = document.createElement("div");
+    tmp.innerHTML = window.StockViews.homeCardHtml();
+    if (tmp.firstElementChild) card.replaceWith(tmp.firstElementChild);
+  }
   function paint() {
+    paintHomeCard();
     const root = onStock();
     if (!root) return;
     const status = document.getElementById("sx-status");
@@ -876,5 +891,5 @@
     if (S.ms.status === "signed-in" && Date.now() - S.ms.lastSync > 2 * 60 * 1000) { S.lastAuto = Date.now(); syncFromGraph(false); }
   }
 
-  window.StockUI = { html, onOpen, paint, state: S };
+  window.StockUI = { html, onOpen, paint, state: S, load: loadServer, ensureLoaded: () => { if (!S.data && !S.loading) loadServer(); loadRawLocal(); } };
 })();

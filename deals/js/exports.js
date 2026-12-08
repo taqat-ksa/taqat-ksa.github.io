@@ -1,3 +1,6 @@
+/* رمز البائع المعروض (قابل للتعديل في الإعدادات، الافتراضي WR - MJ) */
+function ownerCode() { return typeof myCodeLabel === "function" ? myCodeLabel() : "WR - MJ"; }
+function ownerCodeFile() { return ownerCode().replace(/\s*-\s*/g, "-").replace(/\s+/g, "-"); }
 /* تصدير Excel احترافي (ExcelJS مضمّن محلياً) — لا يحتوي أي بيانات بداية؛ يصدّر بيانات المستخدم فقط. */
 
 const XL_ORANGE = "FFEE7203";
@@ -54,8 +57,8 @@ function xlAddTable(wb, name, columns, rows, day, subtitle) {
   titleRow.getCell(1).font = { bold: true, size: 15, color: { argb: XL_ORANGE } };
   titleRow.getCell(1).alignment = { horizontal: "right", vertical: "middle" };
 
-  // صف فرعي: التاريخ و WR - MA
-  const sub = ws.addRow([(subtitle ? subtitle + " · " : "") + "تاريخ التصدير: " + day + " · WR - MA"]);
+  // صف فرعي: التاريخ ورمز البائع
+  const sub = ws.addRow([(subtitle ? subtitle + " · " : "") + "تاريخ التصدير: " + day + " · " + ownerCode()]);
   ws.mergeCells("A2:" + last + "2");
   sub.getCell(1).font = { size: 10, color: { argb: "FF5C564F" } };
   sub.getCell(1).alignment = { horizontal: "right" };
@@ -129,7 +132,7 @@ function buildProfessionalWorkbook(state, day, options) {
   const lists = state.lists;
   const opts = options || {};
   const wb = new Excel.Workbook();
-  wb.creator = "JuffaliTrucks — WR - MA";
+  wb.creator = "JuffaliTrucks — " + ownerCode();
   wb.created = new Date();
 
   const deals = (opts.deals || state.deals).slice();
@@ -355,13 +358,13 @@ async function downloadProfessionalWorkbook(state, day, options) {
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
-  link.download = "Juffali-Deals-WR-MA-" + day + ".xlsx";
+  link.download = "Juffali-Deals-" + ownerCodeFile() + "-" + day + ".xlsx";
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 2000);
 }
 
 /* ===== تقرير PDF لقائمة الديلات (نفس تنسيق تقرير المدير: طباعة المتصفح ← «حفظ كـ PDF») ===== */
-const DL_OWNER = "محمد الصمادي · WR - MA · جدة";
+const dlOwner = () => "محمد الصمادي · " + ownerCode() + " · جدة";
 
 function dlEsc(value) {
   if (typeof esc === "function") return esc(value);
@@ -378,7 +381,7 @@ function dlDate(iso) {
   return m ? `${m[3]}/${m[2]}/${m[1]}` : dlEsc(raw);
 }
 function dealsListPdfFilename(day) {
-  return "Juffali-Deals-WR-MA-" + day;
+  return "Juffali-Deals-" + ownerCodeFile() + "-" + day;
 }
 function dlFiltersText(filters) {
   const f = filters || [];
@@ -456,7 +459,7 @@ function buildDealsListReportHtml(state, options) {
       <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
       <div class="report-meta">
         <h1>قائمة الديلات — تقرير</h1>
-        <p><strong>${dlEsc(DL_OWNER)}</strong> · التاريخ: ${dlEsc(formatDate(day))}</p>
+        <p><strong>${dlEsc(dlOwner())}</strong> · التاريخ: ${dlEsc(formatDate(day))}</p>
       </div>
     </header>
     <div class="report-accent"></div>
@@ -470,6 +473,6 @@ function buildDealsListReportHtml(state, options) {
     <div class="table-wrap"><table class="rt dl-deals">${hasValues ? `<colgroup><col style="width:3%"><col style="width:12%"><col style="width:4%"><col style="width:14%"><col style="width:10%"><col style="width:6%"><col style="width:8%"><col style="width:8%"><col style="width:9.5%"><col style="width:7%"><col style="width:8.5%"><col style="width:5%"><col style="width:5%"></colgroup>` : `<colgroup><col style="width:4%"><col style="width:20%"><col style="width:8%"><col style="width:20%"><col style="width:16%"><col style="width:9%"><col style="width:12%"><col style="width:11%"></colgroup>`}<thead><tr>
       <th>#</th><th>الشركة / العميل</th><th>الشاحنات</th><th>أرقام الهياكل (VIN)</th><th>الموديل</th><th>المسار</th><th>المرحلة</th><th>تاريخ المرحلة</th>${hasValues ? "<th>السعر قبل الضريبة (ر.س)</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة (ر.س)</th><th>المدفوع (ر.س)</th><th>المتبقي (ر.س)</th>" : ""}
     </tr></thead><tbody>${rows}</tbody></table></div>
-    <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · WR - MA</span></footer>
+    <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · ${dlEsc(ownerCode())}</span></footer>
   </article>`;
 }

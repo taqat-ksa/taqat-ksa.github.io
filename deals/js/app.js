@@ -340,14 +340,14 @@ function updateBell() {
   count.textContent = n > 9 ? "9+" : String(n);
 }
 function shellHtml() {
-  const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["report", "التقرير"], ["settings", "الإعدادات"]];
+  const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["quotes", "عرض سعر"], ["report", "التقرير"], ["settings", "الإعدادات"]];
   const nav = items.map(([id, label]) => `<button class="navbtn${ui.screen === id ? " active" : ""}" data-action="nav" data-screen="${id}">${label}</button>`).join("");
   const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong>${label.slice(0, 1)}</strong>${label}</button>`).join("");
   return `
     <header class="top">
       <div class="brand">
         <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
-        <div class="sub">محمد الصمادي · WR - MA · جدة</div>
+        <div class="sub">محمد الصمادي · ${esc(myCodeLabel())} · جدة</div>
       </div>
       <nav class="topnav">${nav}</nav>
       <div class="top-tools">
@@ -468,6 +468,7 @@ function mainHtml() {
   if (ui.screen === "prospects") return prospectsHtml();
   if (ui.screen === "report") return reportHtml();
   if (ui.screen === "stock") return stockHtml();
+  if (ui.screen === "quotes") return window.QuotesUI ? window.QuotesUI.html() : "<p>تعذر تحميل مولّد العروض.</p>";
   return settingsHtml();
 }
 
@@ -483,7 +484,7 @@ function homeHtml() {
     ["محتملون", sum.prospectCount + "/" + PROSPECT_LIMIT, ""],
   ].map(([label, value, extra]) => `<article class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong>${extra ? `<em>${esc(extra)}</em>` : ""}</article>`).join("");
   const list = actions.length ? actions.map(actionCard).join("") : `<div class="empty">لا توجد مهام عاجلة اليوم.</div>`;
-  return `<div class="page-head"><div><h1>اليوم</h1><p>${esc(formatDate(day))}</p></div></div><section class="kpis">${cards}</section>${vatCalcHtml()}<section>${list}</section>`;
+  return `<div class="page-head"><div><h1>اليوم</h1><p>${esc(formatDate(day))}</p></div></div><section class="kpis">${cards}</section>${vatCalcHtml()}${window.StockViews ? window.StockViews.homeCardHtml() : ""}<section>${list}</section>`;
 }
 function actionCard(action) {
   const buttons = [];
@@ -903,7 +904,7 @@ function reportHtml() {
         <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
         <div class="report-meta">
           <h1>تقرير المدير — متابعة الديلات والتوقع</h1>
-          <p>البائع: <strong>WR - MA</strong> · جدة · التاريخ: ${esc(formatDate(model.day))}</p>
+          <p>البائع: <strong>${esc(myCodeLabel())}</strong> · جدة · التاريخ: ${esc(formatDate(model.day))}</p>
         </div>
       </header>
       <div class="report-accent"></div>
@@ -928,7 +929,7 @@ function reportHtml() {
           <div class="table-wrap"><table class="rt"><thead><tr><th>الاحتمال</th><th>العدد</th><th>القيمة</th><th>المرجحة</th></tr></thead><tbody>${probRows}</tbody></table></div>
         </div>
       </div>
-      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · WR - MA</span></footer>
+      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · ${esc(myCodeLabel())}</span></footer>
     </article>`;
 }
 
@@ -996,7 +997,10 @@ function alertsEditor() {
     <label class="field"><span>أيام التنبيه قبل انتهاء الحجز</span><input id="set-hold" type="number" min="1" max="60" value="${esc(s.holdWarningDays)}"></label>
     <label class="field"><span>أيام التنبيه قبل استحقاق الدفعة</span><input id="set-balance" type="number" min="0" max="60" value="${esc(s.balanceWarningDays)}"></label>
     <label class="field"><span>حد الأيام في المرحلة الواحدة</span><input id="set-stall" type="number" min="1" max="90" value="${esc(s.stageStallDays)}"></label>
+    <label class="field"><span>رموز البائع الخاصة بي في الستوك (مفصولة بفاصلة)</span><input id="set-mycodes" dir="ltr" value="${esc(myCodes().join(", "))}" placeholder="WR - MJ, WR - MA"></label>
+    <label class="field"><span>مدة الحجز الافتراضية في الستوك (أيام) — لتقدير الانتهاء</span><input id="set-resdays" type="number" min="1" max="90" value="${esc(s.reservationDays || 5)}"></label>
   </div>
+  <p class="muted">تُطابق الرموز بمرونة (WR-MJ، MJ WR، بدون حساسية لحالة الأحرف). الأول هو الرمز المعروض في التقارير وأسماء الملفات. رمز السيرفر يُدمج مع هذه القائمة ولا يستبدلها.</p>
   <p><button class="btn" type="button" data-action="save-thresholds">حفظ الحدود</button></p>
   <p><button class="btn" type="button" data-action="enable-notify">تفعيل إشعارات المتصفح</button></p>
   <p class="muted">الإشعارات اختيارية وتصل مرة في اليوم لكل مهمة.</p>`;
@@ -1483,7 +1487,7 @@ async function resetSeed() {
 function loginHtml() {
   const head = `<div class="wordmark"><span class="en">JuffaliTrucks</span></div>
     <h1>متابعة الديلات</h1>
-    <p class="muted">محمد الصمادي · WR - MA · جدة</p>`;
+    <p class="muted">محمد الصمادي · ${esc(myCodeLabel())} · جدة</p>`;
   const error = `<p id="login-error" class="errors" ${ui.loginError ? "" : "hidden"}>${esc(ui.loginError)}</p>`;
   if (ui.authMode === "loading") {
     return `<div class="login"><div class="login-card">${head}<p class="muted">جارٍ التحقق…</p></div></div>`;
@@ -1720,6 +1724,7 @@ function enterApp() {
   render();
   maybeNotify();
   if (sessionToken()) syncNow();
+  if (window.StockUI && window.StockUI.ensureLoaded) window.StockUI.ensureLoaded();
 }
 function openDeal(id) {
   ui.panel = { type: "deal-view", id: id };
@@ -1780,6 +1785,8 @@ function onClick(event) {
     render();
     manageStockTimer();
     if (ui.screen === "stock" && !wasStock && window.StockUI) window.StockUI.onOpen();
+    if (ui.screen === "quotes" && window.QuotesUI) window.QuotesUI.onOpen();
+    if (ui.screen === "home" && window.StockUI && window.StockUI.ensureLoaded) window.StockUI.ensureLoaded();
     return;
   }
   if (action === "stock-reload") {
@@ -1874,6 +1881,10 @@ function onClick(event) {
     state.settings.holdWarningDays = clamp(document.getElementById("set-hold").value, 1, 60, 3);
     state.settings.balanceWarningDays = clamp(document.getElementById("set-balance").value, 0, 60, 3);
     state.settings.stageStallDays = clamp(document.getElementById("set-stall").value, 1, 90, 7);
+    const codesEl = document.getElementById("set-mycodes");
+    if (codesEl) { const list = normalizeMyCodes(codesEl.value); state.settings.myCodes = list.length ? list : DEFAULT_MY_CODES.slice(); }
+    const resEl = document.getElementById("set-resdays");
+    if (resEl) state.settings.reservationDays = clamp(resEl.value, 1, 90, 5);
     persist();
     toast("حُفظت الحدود");
     return;

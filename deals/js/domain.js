@@ -314,6 +314,36 @@ function mergeStages(current, defaults, hidden) {
   });
 }
 
+// رموز البائع الخاصة بصاحب الموقع: قابلة للتعديل من الإعدادات. الافتراضي WR - MJ (الرمز الجديد) و WR - MA (القديم، لتبقى اللقطات والسجل القديمان محسوبين له).
+const DEFAULT_MY_CODES = ["WR - MJ", "WR - MA"];
+function myCodeTokens(code) {
+  return String(code || "").toUpperCase().split(/[^A-Z0-9\u0600-\u06FF]+/).filter(Boolean).sort().join("|");
+}
+function normalizeMyCodes(list) {
+  const out = [];
+  const seen = new Set();
+  (Array.isArray(list) ? list : String(list || "").split(/[,،\n]+/)).forEach((c) => {
+    const v = String(c || "").replace(/\s+/g, " ").trim();
+    const k = myCodeTokens(v);
+    if (v && k && !seen.has(k)) { seen.add(k); out.push(v); }
+  });
+  return out;
+}
+function myCodes(state_) {
+  const st = (state_ || (typeof state !== "undefined" ? state : null));
+  const list = normalizeMyCodes(st && st.settings && st.settings.myCodes);
+  return list.length ? list : DEFAULT_MY_CODES.slice();
+}
+// الرمز المعروض في العناوين وأسماء الملفات: أول رمز في القائمة
+function myCodeLabel(state_) { return myCodes(state_)[0]; }
+// هل رمز البائع من رموزي؟ يتجاهل المسافات والشرطات وحالة الأحرف وترتيب الأجزاء (WR-MJ، MJ WR)
+function isMySalesCode(sp, state_, extra) {
+  const key = myCodeTokens(sp);
+  if (!key) return false;
+  const codes = myCodes(state_).concat(extra ? [extra] : []);
+  return codes.some((c) => myCodeTokens(c) === key);
+}
+
 function upgrade(input) {
   let changed = false;
   const source = input && typeof input === "object" ? input : {};
@@ -349,6 +379,8 @@ function upgrade(input) {
       lists: lists,
       deals: deals,
       prospects: prospects,
+      // عروض الأسعار (تُحفظ ضمن الحالة المتزامنة كما هي — السيرفر يقبل أي مفاتيح إضافية)
+      quotes: Array.isArray(source.quotes) ? source.quotes : [],
     },
   };
 }
