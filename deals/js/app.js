@@ -409,11 +409,11 @@ function stockHtml() {
 }
 function stockLiveHtml() {
   return `<div class="stock-head"><div class="inline">
-      <button class="btn primary" type="button" data-action="stock-reload">تحديث الآن</button>
-      <a class="btn" href="${esc(STOCK_OPEN_URL)}" target="_blank" rel="noopener noreferrer">افتح في نافذة جديدة</a>
+      <button class="btn" type="button" data-action="stock-reload">تحديث الآن</button>
+      <a class="btn primary sx-newwin" href="${esc(STOCK_OPEN_URL)}" target="_blank" rel="noopener noreferrer">افتح في نافذة جديدة</a>
       <span class="muted stock-updated">آخر تحديث: <span id="stock-updated">${esc(stockTimeLabel())}</span></span>
     </div></div>
-  <p class="muted stock-note">يظهر الشيت إذا كنت مسجّل دخول بحساب الشركة (Microsoft) على نفس المتصفح؛ إذا ما ظهر افتحه بنافذة جديدة.</p>
+  <p class="muted stock-note">يظهر الشيت إذا كنت مسجّل دخول بحساب الشركة (Microsoft) على نفس المتصفح. إذا طلب الشيت تسجيل الدخول داخل الإطار فقد لا تسمح مايكروسوفت بذلك (سياسة منع التضمين على صفحة الدخول) — افتحه في نافذة جديدة وسجّل الدخول هناك، ثم ارجع وحدّث.</p>
   <div class="stock-frame-wrap"><iframe id="stock-frame" class="stock-frame" src="${esc(STOCK_EMBED_URL)}" title="شيت الستوك" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe></div>`;
 }
 function reloadStockFrame() {

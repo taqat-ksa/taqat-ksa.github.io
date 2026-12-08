@@ -21,6 +21,7 @@
     f: { q: "", tab: "", model: "", year: "", status: "", ct: "", location: "", mine: false },
     cf: { type: "", from: "", to: "", mine: false, limit: 300 },
     lastAuto: 0,
+    up: { busy: false, result: "", error: "" },
   };
   let msalApp = null;
 
@@ -232,8 +233,7 @@
   function msBarHtml() {
     const st = S.ms.status;
     let main;
-    if (st === "init") main = `<span class="muted">جارٍ التحقق من دخول مايكروسوفت…</span>`;
-    else if (st === "unconfigured") main = `<span class="muted">ربط حساب مايكروسوفت غير مُعدّ بعد (ينتظر تسجيل تطبيق Azure). البيانات المحفوظة تظهر هنا إن وُجدت، و«الشيت المباشر» متاح.</span>`;
+    if (st === "init" || st === "unconfigured") main = "";
     else if (st === "signed-in") {
       const name = S.ms.account ? (S.ms.account.username || S.ms.account.name || "") : "";
       main = `<span>مسجّل بحساب مايكروسوفت: <bdi dir="ltr">${e(name)}</bdi></span>
@@ -246,8 +246,64 @@
     const d = S.data;
     const fresh = d && !d.empty
       ? `<p class="muted sx-msg">آخر لقطة محفوظة: ${e(when(d.updatedAt))} · آخر تعديل للشيت: ${e(when(d.sourceModified))} · ${e(String(d.rowsCount || 0))} شاحنة</p>`
-      : (S.loading ? `<p class="muted sx-msg">جارٍ جلب البيانات…</p>` : `<p class="muted sx-msg">${e(S.loadError || "لا توجد لقطة محفوظة بعد. تُحفظ أول لقطة بعد دخول مايكروسوفت.")}</p>`);
-    return `<div class="sx-ms"><div class="inline">${main}</div>${msg}${res}${fresh}</div>`;
+      : (S.loading ? `<p class="muted sx-msg">جارٍ جلب البيانات…</p>` : `<p class="muted sx-msg">${e(S.loadError || "لا توجد لقطة محفوظة بعد. ارفع نسخة الستوك لحفظ أول لقطة.")}</p>`);
+    const parts = [uploadHtml(), main ? `<div class="inline sx-ms-auto">${main}</div>${msg}${res}` : "", !d || d.empty ? fresh : `<p class="muted sx-msg">${d.sourceModified ? "آخر تعديل للشيت: " + e(when(d.sourceModified)) + " · " : ""}${e(String(d.rowsCount || 0))} شاحنة</p>`].filter(Boolean);
+    return `<div class="sx-ms">${parts.join("")}</div>`;
+  }
+
+  // ---------- رفع نسخة الستوك يدوياً (بدون IT) ----------
+  function ageHours(iso) { const t = Date.parse(iso || ""); return isNaN(t) ? null : (Date.now() - t) / 3600000; }
+  const STOCK_DOWNLOAD_URL = "https://eajbcomsa.sharepoint.com/sites/JCV/_layouts/15/download.aspx?SourceUrl=%2Fsites%2FJCV%2FShared%20Documents%2FHistorical%20Reports%2FJuffali%20Trucks%2FTrucks%20Stock%20Sheet%2FStock%20%20Sheet.xlsx";
+  function uploadHtml() {
+    const d = S.data;
+    const has = d && !d.empty && d.updatedAt;
+    const hrs = has ? ageHours(d.updatedAt) : null;
+    const old = has && hrs !== null && hrs > 24;
+    const badge = !d ? "" : (!has
+      ? `<span class="sx-badge warn">لا توجد لقطة بعد — ارفع أول نسخة</span>`
+      : old ? `<span class="sx-badge warn">تذكير: آخر نسخة أقدم من ${hrs >= 48 ? Math.floor(hrs / 24) + " أيام" : "24 ساعة"}</span>` : "");
+    const last = has ? `<span class="muted">آخر نسخة مرفوعة/محفوظة: ${e(when(d.updatedAt))}</span>` : "";
+    return `<div class="sx-upload" id="sx-upload">
+      <div class="sx-upload-main">
+        <a class="btn sx-download-btn" href="${e(STOCK_DOWNLOAD_URL)}" target="_blank" rel="noopener noreferrer">تنزيل آخر نسخة</a>
+        <button class="btn primary sx-upload-btn" type="button" data-sx="upload"${S.up.busy ? " disabled" : ""}>${S.up.busy ? "جارٍ قراءة الملف…" : "ارفع نسخة الستوك"}</button>
+        <span class="sx-upload-hint">أو اسحب ملف <bdi dir="ltr">Stock Sheet.xlsx</bdi> وأفلته هنا</span>
+        <input id="sx-file" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden>
+      </div>
+      <p class="sx-howto sx-flow"><b>1)</b> تنزيل آخر نسخة &nbsp; <b>2)</b> اسحب الملف هون</p>
+      <p class="muted sx-howto">بديل: من نافذة الشيت: <bdi dir="ltr">File &gt; Create a Copy &gt; Download a Copy</bdi>، بعدين اسحب الملف هون.</p>
+      <div class="inline sx-upload-meta">${last}${badge}</div>
+      ${S.up.result ? `<p class="sx-msg sx-ok">${e(S.up.result)}</p>` : ""}
+      ${S.up.error ? `<p class="sx-msg errors">${e(S.up.error)}</p>` : ""}
+    </div>`;
+  }
+  async function handleFile(file) {
+    if (!file) return;
+    if (!/\.xlsx$/i.test(file.name || "")) { S.up.error = "اختر ملف Excel بصيغة .xlsx (نسخة Stock Sheet)."; S.up.result = ""; paintStatus(); return; }
+    if (!inApp()) { S.up.error = "سجّل الدخول للموقع أولاً."; paintStatus(); return; }
+    S.up.busy = true; S.up.error = ""; S.up.result = ""; paintStatus();
+    try {
+      const buffer = await file.arrayBuffer();
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(buffer);
+      const parsed = StockParse.parseWorkbook(wb);
+      if (!parsed.rows.length) throw { kind: "parse" };
+      const modified = file.lastModified ? new Date(file.lastModified).toISOString() : "";
+      const res = await serverStock("POST", { rows: parsed.rows, sourceModified: modified, sourceName: file.name || "" });
+      if (!res.ok) throw { kind: "server", status: res.status };
+      const d = res.data || {};
+      S.up.result = d.skipped === "identical" ? `قُرئ الملف (${parsed.rows.length} شاحنة) — نفس النسخة المحفوظة، لا تغييرات جديدة.`
+        : d.skipped === "stale" ? "هذا الملف أقدم من النسخة المحفوظة (تاريخ تنزيله أسبق) — لم يُسجّل. ارفع نسخة أحدث."
+        : d.baseline ? `حُفظت أول لقطة للستوك (${parsed.rows.length} شاحنة). التغييرات تُسجّل ابتداءً من النسخة القادمة.`
+        : `تم الرفع: ${d.changes || 0} تغيير جديد (${parsed.rows.length} شاحنة).`;
+    } catch (error) {
+      if (error && error.kind === "server") S.up.error = error.status === 401 ? "انتهت جلسة الموقع. سجّل الدخول مرة أخرى." : "تعذر حفظ اللقطة في السيرفر (" + error.status + ").";
+      else if (error && error.kind === "parse") S.up.error = "لم يُعثر على شاحنات في الملف — تأكد أنه نسخة Stock Sheet نفسها.";
+      else S.up.error = "تعذرت قراءة الملف. تأكد أنه ملف .xlsx غير تالف.";
+    }
+    S.up.busy = false;
+    await loadServer();
+    paintStatus();
   }
 
   function subTabsHtml() {
@@ -503,6 +559,31 @@
     if (act === "sync") { syncFromGraph(true); return; }
     if (act === "clear-filters") { S.f = { q: "", tab: "", model: "", year: "", status: "", ct: "", location: "", mine: false }; paint(); return; }
     if (act === "more") { S.cf.limit += 300; paint(); return; }
+    if (act === "upload") { const input = document.getElementById("sx-file"); if (input) { input.value = ""; input.click(); } return; }
+  });
+  document.addEventListener("change", (event) => {
+    if (event.target && event.target.id === "sx-file") {
+      const file = event.target.files && event.target.files[0];
+      if (file) handleFile(file);
+    }
+  });
+  document.addEventListener("dragover", (event) => {
+    const zone = event.target.closest && event.target.closest("#sx-upload");
+    if (!zone) return;
+    event.preventDefault();
+    zone.classList.add("drag");
+  });
+  document.addEventListener("dragleave", (event) => {
+    const zone = event.target.closest && event.target.closest("#sx-upload");
+    if (zone && !zone.contains(event.relatedTarget)) zone.classList.remove("drag");
+  });
+  document.addEventListener("drop", (event) => {
+    const zone = event.target.closest && event.target.closest("#sx-upload");
+    if (!zone) return;
+    event.preventDefault();
+    zone.classList.remove("drag");
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (file) handleFile(file);
   });
   document.addEventListener("input", (event) => {
     if (event.target.id === "sx-q") {
