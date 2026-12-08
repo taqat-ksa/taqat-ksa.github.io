@@ -577,3 +577,87 @@ tr.click:hover { background: var(--surface-2); }
 .sx-live-bar .sx-upload { padding: 8px 10px; }
 .sx-live-bar .sx-upload-btn { font-size: 0.98rem; padding: 8px 18px; }
 .sx-live-bar .stock-note { margin-bottom: 0; }
+
+/* ===== قائمة الديلات: تقرير PDF / تعديل اسم الشركة / الضريبة / حاسبة الضريبة ===== */
+#deals-list-print { display: none; }
+@media print {
+  body.print-deals-list #main, body.print-deals-list .alerts-panel { display: none !important; }
+  body.print-deals-list #deals-list-print { display: block !important; }
+  .deals-list-report .dl-vins { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 8pt; white-space: nowrap; }
+  .deals-list-report table.rt { font-size: 8pt; }
+}
+.deals-list-report .dl-filters { margin: 8px 0 12px; color: #5c564f; font-size: 0.9rem; }
+.deals-list-report .dl-sub { font-size: 0.72rem; color: #6b655d; margin-top: 2px; }
+.deals-list-report .dl-company { font-weight: 700; }
+.company-line, .company-cell { display: flex; align-items: center; gap: 6px; }
+.company-cell { min-width: 0; }
+.icon-btn.rename-btn { flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 8px; border: 1px solid rgba(238,114,3,.45); background: rgba(238,114,3,.10); color: #ee7203; cursor: pointer; padding: 0; }
+.icon-btn.rename-btn:hover { background: rgba(238,114,3,.25); }
+.rename-modal label.field { display: block; margin: 10px 0; }
+.rename-modal input { width: 100%; }
+.vat-input-row { display: flex; gap: 6px; align-items: center; }
+.vat-input-row input { flex: 1 1 auto; min-width: 0; }
+.vat-reset { flex: 0 0 auto; white-space: nowrap; padding: 6px 10px; font-size: 0.85rem; }
+.vat-total-line { margin: 2px 0 6px; color: #ee7203; }
+.truck-type-custom { margin-top: 6px; }
+.vat-mini { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 4px; margin: 6px 0; font-size: 0.76rem; }
+.vat-mini span { display: flex; flex-direction: column; white-space: nowrap; min-width: 0; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); border-radius: 8px; padding: 4px 6px; }
+.vat-mini small { color: #a9a29a; font-size: 0.68rem; }
+.vat-mini-total { border-color: rgba(238,114,3,.5) !important; color: #ffb866; }
+td.num { white-space: nowrap; }
+.vat-lines { color: #ffb866; }
+.truck-vat-list { margin: 4px 0 8px; padding-inline-start: 18px; font-size: 0.85rem; color: #cfc8bf; }
+.pdf-btn { border-color: rgba(238,114,3,.6); }
+.vat-calc { margin: 14px 0; padding: 14px; background: var(--panel, #151519); border: 1px solid rgba(255,255,255,.08); border-radius: 14px; }
+.vat-calc > .inline { display: flex; align-items: center; gap: 10px; }
+.vat-calc h2 { margin: 0; }
+.vat-calc-grid { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin-top: 10px; }
+.vat-mode-seg { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.seg-opt { position: relative; cursor: pointer; }
+.seg-opt input { position: absolute; opacity: 0; inset: 0; cursor: pointer; }
+.seg-opt span { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 10px; border-radius: 10px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.04); font-weight: 700; text-align: center; }
+.seg-opt span small { font-weight: 400; color: #a9a29a; font-size: 0.75rem; }
+.seg-opt input:checked + span { border-color: #ee7203; background: rgba(238,114,3,.18); color: #ffb866; }
+.seg-opt input:focus-visible + span { outline: 2px solid #ee7203; }
+.vat-calc-out { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 12px; }
+.vat-out { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 8px; padding: 10px; border-radius: 10px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.08); }
+.vat-out span { grid-column: 1 / -1; color: #a9a29a; font-size: 0.82rem; }
+.vat-out strong { font-size: 1.1rem; direction: ltr; text-align: right; unicode-bidi: plaintext; }
+.vat-out.total { border-color: rgba(238,114,3,.6); }
+.vat-out.total strong { color: #ffb866; }
+.btn.small { padding: 3px 8px; font-size: 0.78rem; }
+@media (max-width: 640px) {
+  .vat-calc-grid, .vat-calc-out { grid-template-columns: 1fr; }
+}
+
+@media print {
+  html, body.print-deals-list { background: #fff !important; }
+  body.print-deals-list .deals-list-report { padding: 0 !important; }
+  .deals-list-report table.rt { table-layout: fixed; width: 100%; }
+  .deals-list-report table.rt th { white-space: normal; }
+  .deals-list-report table.rt td.num { white-space: nowrap; font-size: 7.5pt; }
+  .deals-list-report .dl-deals .dl-vins { white-space: normal; font-size: 7pt; }
+  .deals-list-report .dl-deals th, .deals-list-report .dl-deals td { padding: 3px 4px; }
+  .deals-list-report .dl-kpis { grid-template-columns: repeat(7, 1fr) !important; }
+  .deals-list-report .report-head { flex-wrap: nowrap; }
+  .deals-list-report .report-meta { min-width: 0; }
+}
+@media print {
+  html { color-scheme: light !important; background: #fff !important; }
+}
+
+.deals-list-report .dl-kpis .kpi strong { white-space: nowrap; }
+@media print { .deals-list-report .dl-kpis .kpi strong { font-size: 12pt; } }
+
+.deals-list-report .dl-stage .stage-badge { white-space: normal; }
+.deals-list-report .dl-stage .sb-label { display: inline-block; white-space: nowrap; }
+.deals-list-report .dl-prog { text-align: center; margin-top: 2px; }
+@media print {
+  .deals-list-report .dl-deals th, .deals-list-report .dl-deals td { padding: 2px 4px; line-height: 1.35; }
+  .deals-list-report h2 { margin-top: 10px; }
+}
+
+#results td.num, .report table.rt td.num { white-space: nowrap; }
+#drawer .grid > * { min-width: 0; }
+#drawer .grid input, #drawer .grid select { max-width: 100%; }
+@media print { .deals-list-report .dl-details-head { break-before: page; page-break-before: always; } }
