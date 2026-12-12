@@ -49,8 +49,8 @@ let loadError = null;
 let pushTimer = null;
 
 const MONEY = new Intl.NumberFormat("ar-SA-u-nu-latn", { maximumFractionDigits: 2 });
-const DTF = new Intl.DateTimeFormat("ar-SA-u-nu-latn", { day: "numeric", month: "short", year: "numeric" });
-const DTTF = new Intl.DateTimeFormat("ar-SA-u-nu-latn", { dateStyle: "medium", timeStyle: "short" });
+const DTF = I18N.dtf("-u-nu-latn", { day: "numeric", month: "short", year: "numeric" });
+const DTTF = I18N.dtf("-u-nu-latn", { dateStyle: "medium", timeStyle: "short" });
 
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
@@ -339,10 +339,11 @@ function updateBell() {
   count.hidden = n === 0;
   count.textContent = n > 9 ? "9+" : String(n);
 }
+const NAV_ICONS = { home: "⌂", deals: "▤", prospects: "☺", stock: "▦", quotes: "✎", report: "▥", settings: "⚙" };
 function shellHtml() {
   const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["quotes", "عرض سعر"], ["report", "التقرير"], ["settings", "الإعدادات"]];
   const nav = items.map(([id, label]) => `<button class="navbtn${ui.screen === id ? " active" : ""}" data-action="nav" data-screen="${id}">${label}</button>`).join("");
-  const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong>${label.slice(0, 1)}</strong>${label}</button>`).join("");
+  const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong>${NAV_ICONS[id] || "•"}</strong>${label}</button>`).join("");
   return `
     <header class="top">
       <div class="brand">
@@ -350,6 +351,7 @@ function shellHtml() {
         <div class="sub">محمد الصمادي · ${esc(myCodeLabel())} · جدة</div>
       </div>
       <nav class="topnav">${nav}</nav>
+      ${I18N.switcher()}
       <div class="top-tools">
         <button class="sync" id="sync-pill" data-action="sync-info" type="button"></button>
         <button class="iconbtn" data-action="toggle-alerts" type="button">تنبيهات <span class="badge" id="bell-count" hidden>0</span></button>
@@ -404,7 +406,7 @@ let stockLastReload = null;
 let stockHintTimer = null;
 function stockTimeLabel() {
   if (!stockLastReload) return "—";
-  return new Date(stockLastReload).toLocaleTimeString("ar-SA-u-ca-gregory-nu-latn", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" });
+  return I18N.dtf("-u-ca-gregory-nu-latn", { hour: "2-digit", minute: "2-digit", timeZone: "Asia/Riyadh" }).format(new Date(stockLastReload));
 }
 function stockHtml() {
   return `<div id="stock-root" class="stock-root">${window.StockUI ? window.StockUI.html() : stockLiveHtml()}</div>`;
@@ -865,7 +867,20 @@ function stageBadgeHtml(deal) {
   return `<span class="stage-badge"><span class="sb-label">${esc(c.label)}</span>${c.progress ? `<span class="sb-prog">${esc(c.progress)}</span><span class="sb-bar"><i style="width:${pct}%"></i></span>` : ""}</span>`;
 }
 
+function reportHeadHtml(rl) {
+  const seg = (v, label) => `<button type="button" data-action="report-lang" data-value="${v}" aria-pressed="${rl === v}" class="${rl === v ? "active" : ""}">${label}</button>`;
+  return `<div class="page-head no-print"><div><h1>تقرير للمدير</h1><p>توقع ومتابعة. «تصدير PDF» يفتح نافذة الطباعة؛ اختر «حفظ كـ PDF».</p></div>
+      <div class="rpt-tools">
+        <div class="rpt-langbox"><span>لغة التقرير</span><div class="lang-switch rpt-lang" role="group" aria-label="Report language" data-i18n-skip>${seg("ar", "العربية")}${seg("en", "English")}</div></div>
+        <div class="inline"><button class="btn primary" type="button" data-action="report-pdf">تصدير PDF</button><button class="btn" type="button" data-action="report-print">طباعة</button><button class="btn" type="button" data-action="export-report">تصدير Excel</button></div>
+      </div></div>`;
+}
 function reportHtml() {
+  const rl = reportLang();
+  const paper = reportHtmlRaw(rl);
+  return reportHeadHtml(rl) + (rl === "en" ? rptTr(paper, "en") : paper);
+}
+function reportHtmlRaw(rl) {
   const model = reportModel(state, todayISO());
   const k = model.kpis;
   const lists = state.lists;
@@ -897,9 +912,7 @@ function reportHtml() {
   const probRows = model.forecastProbabilities.map((row) => `<tr><td class="num">${esc(String(row.probability))}%</td><td class="num">${row.count}</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td></tr>`).join("") || `<tr><td colspan="4">لا محتملون.</td></tr>`;
 
   return `
-    <div class="page-head no-print"><div><h1>تقرير للمدير</h1><p>توقع ومتابعة. «تصدير PDF» يفتح نافذة الطباعة؛ اختر «حفظ كـ PDF».</p></div>
-      <div class="inline"><button class="btn primary" type="button" data-action="print-report">تصدير PDF</button><button class="btn" type="button" data-action="export-report">تصدير Excel</button></div></div>
-    <article class="paper report" id="report-paper">
+    <article class="paper report" id="report-paper" dir="${rl === "ar" ? "rtl" : "ltr"}" lang="${rl}" data-i18n-skip>
       <header class="report-head">
         <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
         <div class="report-meta">
@@ -1087,7 +1100,7 @@ function dealViewHtml() {
     <div class="add-row"><input id="activity-text" placeholder="ملاحظة أو اتصال"><button class="btn" type="button" data-action="add-activity" data-id="${esc(deal.id)}">إضافة</button></div>
     <ul>${activity}</ul>
     <h3>تنقل المراحل</h3><ul>${history}</ul>
-    <p class="muted">${esc(deal.notes || "")}</p>
+    <p class="muted" data-i18n-skip>${esc(deal.notes || "")}</p>
     <button class="btn danger" type="button" data-action="delete-deal" data-id="${esc(deal.id)}">حذف الديل</button>`;
 }
 function timelineHtml(deal) {
@@ -1429,7 +1442,7 @@ function exportDealsWorkbook() {
   downloadProfessionalWorkbook(state, day, { deals: deals });
 }
 function exportReportWorkbook() {
-  downloadProfessionalWorkbook(state, todayISO());
+  downloadManagerReportWorkbook(state, todayISO());
 }
 function exportCsv() {
   const deals = ui.exportFiltered ? shownDeals() : state.deals.slice();
@@ -1485,7 +1498,7 @@ async function resetSeed() {
 }
 
 function loginHtml() {
-  const head = `<div class="wordmark"><span class="en">JuffaliTrucks</span></div>
+  const head = `<div class="login-lang">${I18N.switcher()}</div><div class="wordmark"><span class="en">JuffaliTrucks</span></div>
     <h1>متابعة الديلات</h1>
     <p class="muted">محمد الصمادي · ${esc(myCodeLabel())} · جدة</p>`;
   const error = `<p id="login-error" class="errors" ${ui.loginError ? "" : "hidden"}>${esc(ui.loginError)}</p>`;
@@ -1508,7 +1521,7 @@ function loginHtml() {
     <label class="field"><span>اسم المستخدم</span><input id="setup-user" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="مثال: MJS" dir="ltr" required></label>
     <label class="field"><span>كلمة السر الجديدة</span><input id="setup-pass" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
     <label class="field"><span>تأكيد كلمة السر</span><input id="setup-pass2" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
-    <p class="muted">كلمة السر ${MIN_PASSWORD} أحرف على الأقل.</p>
+    <p class="muted">كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.</p>
     ${error}
     <div class="inline"><button class="btn primary" type="submit">حفظ ودخول</button></div>
   </form></div>`;
@@ -1555,7 +1568,7 @@ function resetHtml(head, error) {
     <h2 class="login-sub">إعادة تعيين كلمة السر</h2>
     <label class="field"><span>كلمة السر الجديدة</span><input id="reset-pass" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
     <label class="field"><span>تأكيد كلمة السر</span><input id="reset-pass2" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
-    <p class="muted">كلمة السر ${MIN_PASSWORD} أحرف على الأقل.</p>
+    <p class="muted">كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.</p>
     ${error}
     <div class="inline"><button class="btn primary" type="submit">حفظ كلمة السر الجديدة</button></div>
   </form></div>`;
@@ -1860,7 +1873,9 @@ function onClick(event) {
     return;
   }
   if (action === "export-report") { exportReportWorkbook(); return; }
-  if (action === "print-report") { window.print(); return; }
+  if (action === "report-lang") { setReportLang(el.dataset.value); render({ force: true }); return; }
+  if (action === "print-report" || action === "report-pdf") { printManagerReport("pdf"); return; }
+  if (action === "report-print") { printManagerReport("print"); return; }
   if (action === "export-json") { exportJson(); return; }
   if (action === "export-csv") { exportCsv(); return; }
   if (action === "import-json") { document.getElementById("import-file").click(); return; }

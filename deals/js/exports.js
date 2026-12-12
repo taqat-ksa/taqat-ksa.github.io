@@ -354,6 +354,7 @@ function buildProfessionalWorkbook(state, day, options) {
 async function downloadProfessionalWorkbook(state, day, options) {
   const wb = buildProfessionalWorkbook(state, day, options);
   if (!wb) { toast("تعذر تحميل مكتبة Excel"); return; }
+  I18N.translateWorkbook(wb);
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
   const link = document.createElement("a");
@@ -476,3 +477,147 @@ function buildDealsListReportHtml(state, options) {
     <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · ${dlEsc(ownerCode())}</span></footer>
   </article>`;
 }
+
+
+/* ===================================================================
+   Manager report — export language (Arabic / English), Excel, PDF, Print
+   The report language is independent of the interface language. Default: Arabic when the UI is Arabic, otherwise English.
+   =================================================================== */
+const RPT_LANG_KEY = "juffali.report.lang";
+function reportLang() {
+  let v = null;
+  try { v = localStorage.getItem(RPT_LANG_KEY); } catch (e) { /* storage blocked */ }
+  if (v === "ar" || v === "en") return v;
+  return (window.I18N && I18N.lang === "ar") ? "ar" : "en";
+}
+function setReportLang(lang) {
+  if (lang !== "ar" && lang !== "en") return;
+  try { localStorage.setItem(RPT_LANG_KEY, lang); } catch (e) { /* ignore */ }
+}
+
+/* Arabic -> English using the same dictionary as the UI layer (i18n-dict.js), independent of the current UI language. */
+const RPT_RUN = /[\u0600-\u06FF]+(?:[ \u00A0.\u060C:\u061F\-\u2013\/\u00B7\u2026!]*[\u0600-\u06FF]+)*[.:\u061F\u2026!]*/g;
+const RPT_DIAC = /[\u064B-\u0652\u0670\u0640]/g;
+const RPT_SAFE = new Set(["بانتظار", "العميل", "يوماً", "يوم", "يومان", "أيام", "وحدة", "وحدات", "شاحنة", "شاحنات", "دفعة", "أو", "في", "من", "إلى", "الفاتورة", "الكاملة", "فقط"]);
+function rptLook(key) {
+  const d = window.I18N_DICT && window.I18N_DICT[key.replace(RPT_DIAC, "")];
+  return d ? d[0] : undefined;
+}
+function rptRun(run) {
+  const hit = rptLook(run);
+  if (hit !== undefined) return hit;
+  if (run.indexOf(" \u00B7 ") > 0) return run.split(" \u00B7 ").map(rptRun).join(" \u00B7 ");
+  const words = run.split(" ");
+  if (words.length < 2) return run;
+  const out = [];
+  let i = 0, any = false;
+  while (i < words.length) {
+    let done = false;
+    for (let n = Math.min(8, words.length - i); n >= (RPT_SAFE.has(words[i]) ? 1 : 2); n--) {
+      const h = rptLook(words.slice(i, i + n).join(" "));
+      if (h !== undefined) { out.push(h); i += n; done = true; any = true; break; }
+    }
+    if (!done) { out.push(words[i]); i++; }
+  }
+  return any ? out.join(" ") : run;
+}
+/* lang "ar" returns the text untouched; "en" translates every known Arabic phrase (works on plain text and on HTML strings). */
+function rptSeg(seg, keepFreeText) {
+  if (!/[\u0600-\u06FF]/.test(seg)) return seg;
+  const out = seg.replace(RPT_RUN, (m, offset) => {
+    let t = rptRun(m);
+    if (t === m) return m;
+    if (m === "و" && (/\S/.test(seg.charAt(offset - 1)) || /\S/.test(seg.charAt(offset + 1)))) return m;
+    const prev = seg.slice(0, offset).replace(/\s+$/, "").slice(-1);
+    if ((prev === "" || prev === ">") && /^[a-z]/.test(t)) t = t.charAt(0).toUpperCase() + t.slice(1);
+    return t;
+  });
+  /* long free text typed by the user (deal notes) that cannot be translated fully stays as written, instead of a half-translated mix */
+  if (keepFreeText && /[\u0600-\u06FF]/.test(out) && seg.trim().split(/\s+/).length >= 6) return seg;
+  return out;
+}
+function rptTr(str, lang) {
+  if (lang !== "en" || typeof str !== "string" || !/[\u0600-\u06FF]/.test(str)) return str;
+  if (str.indexOf("<") < 0) return rptSeg(str, true);
+  return str.split(/(<[^>]*>)/).map((p) => (p.charAt(0) === "<" ? rptSeg(p, false) : rptSeg(p, true))).join("");
+}
+
+/* Translate an ExcelJS workbook to the report language and flip its direction. Arabic keeps the original RTL sheets. */
+function rptTranslateWorkbook(wb, lang) {
+  if (lang !== "en" || !wb || typeof wb.eachSheet !== "function") return;
+  const used = new Set();
+  wb.eachSheet((ws) => {
+    ws.eachRow({ includeEmpty: true }, (row) => {
+      row.eachCell({ includeEmpty: false }, (cell) => {
+        if (typeof cell.value === "string") cell.value = rptTr(cell.value, lang);
+        const al = cell.alignment;
+        if (al && al.horizontal === "right") cell.alignment = Object.assign({}, al, { horizontal: "left" });
+      });
+    });
+    if (ws.views && ws.views.length) ws.views.forEach((v) => { v.rightToLeft = false; });
+    let name = rptTr(ws.name, lang).replace(/[\\\/\?\*\[\]:]/g, " ").trim().slice(0, 31);
+    if (name && name !== ws.name && !used.has(name.toLowerCase())) { try { ws.name = name; } catch (e) { /* keep the original name */ } }
+    used.add(ws.name.toLowerCase());
+  });
+}
+
+async function downloadManagerReportWorkbook(state, day) {
+  const lang = reportLang();
+  const wb = buildProfessionalWorkbook(state, day, {});
+  if (!wb) { toast("تعذر تحميل مكتبة Excel"); return; }
+  rptTranslateWorkbook(wb, lang);
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "Juffali-Manager-Report-" + ownerCodeFile() + "-" + day + "-" + lang.toUpperCase() + ".xlsx";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 2000);
+}
+
+/* Print / Save-as-PDF of the formatted report only (the app's print stylesheet hides navigation and buttons).
+   The page footer text and the document title (= the saved PDF file name) follow the report language. */
+function printManagerReport(kind) {
+  const paper = document.getElementById("report-paper");
+  if (!paper) return;
+  const lang = reportLang();
+  const day = todayISO();
+  let style = document.getElementById("i18n-page-style");
+  if (!style) { style = document.createElement("style"); style.id = "i18n-page-style"; document.head.appendChild(style); }
+  if (!window.__rptSaved) window.__rptSaved = { title: document.title, css: style.textContent };
+  style.textContent = lang === "en"
+    ? '@page { @bottom-center { content: "Page " counter(page) " of " counter(pages); } @bottom-right { content: "Confidential — internal use"; } }'
+    : '@page { @bottom-center { content: "صفحة " counter(page) " من " counter(pages); } @bottom-right { content: "سري — للاستخدام الداخلي"; } }';
+  document.title = "Juffali-Manager-Report-" + ownerCodeFile() + "-" + day + "-" + lang.toUpperCase();
+  document.documentElement.setAttribute("data-printing", kind || "print");
+  const restore = () => {
+    if (window.__rptSaved) { document.title = window.__rptSaved.title; style.textContent = window.__rptSaved.css; window.__rptSaved = null; }
+    document.documentElement.removeAttribute("data-printing");
+    window.removeEventListener("afterprint", restore);
+  };
+  window.addEventListener("afterprint", restore);
+  window.print();
+}
+
+/* styles for the report toolbar and for a report whose direction differs from the interface direction */
+(function () {
+  const css = [
+    ".rpt-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }",
+    ".rpt-langbox { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.9rem; }",
+    ".rpt-lang button { min-width: 78px; }",
+    ".report[dir=\"ltr\"] { direction: ltr; text-align: left; }",
+    ".report[dir=\"rtl\"] { direction: rtl; text-align: right; }",
+    ".report[dir=\"ltr\"] .report-meta { text-align: right; }",
+    ".report[dir=\"rtl\"] .report-meta { text-align: left; }",
+    ".report[dir=\"ltr\"] .report-accent { background: linear-gradient(to right, #ee7203, #ee7203 70%, #030304); }",
+    ".report[dir=\"ltr\"] table.rt td { text-align: left; }",
+    ".report[dir=\"rtl\"] table.rt td { text-align: right; }",
+    ".report table.rt td.num, .report table.rt th.num { text-align: center; }",
+  ].join("\n");
+  const el = document.createElement("style");
+  el.id = "rpt-style";
+  el.textContent = css;
+  document.head.appendChild(el);
+})();

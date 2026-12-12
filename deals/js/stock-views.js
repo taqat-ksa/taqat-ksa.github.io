@@ -305,7 +305,7 @@
   function whenText(iso) {
     const t = Date.parse(iso || "");
     if (isNaN(t)) return "—";
-    return new Date(t).toLocaleString("ar-SA-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+    return I18N.dtf("-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(t));
   }
   function reservedTableHtml(list, compact) {
     const today = riyadhToday();
@@ -398,6 +398,7 @@
     wv.columns = [{ width: 40 }, { width: 22 }, { width: 30 }, { width: 8 }, { width: 18 }, { width: 12 }, { width: 20 }, { width: 40 }, { width: 16 }];
     wv.addRow(["الزبون", "VIN", "الموديل/النوع", "السنة", "التبويب", "البائع", "الحالة", "الحالة كما في الشيت", "Booking Date"]).font = { bold: true };
     list.forEach((g) => g.rows.forEach((r) => wv.addRow([g.name, r.vin, modelLabel(r), r.year || "", r.tab || "", r.salesperson || "", STATE_AR[dealState(r)] || "", rawStatusText(r), r.rawBookingDate || ""])));
+    I18N.translateWorkbook(wb);
     const buf = await wb.xlsx.writeBuffer();
     download(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), `Stock-Customers-${myLabel().replace(/\s*-\s*/g, "-")}-${riyadhToday()}.xlsx`);
   }
@@ -460,4 +461,231 @@
   function repaint() { if (window.StockUI && window.StockUI.paint) window.StockUI.paint(); }
 
   window.StockViews = { customersHtml, reservedHtml, homeCardHtml, dealState, mergedRows, reservationInfo, _C: C };
+
+  // ---------- طباعة كشف الساحة: المتاحة (غير المحجوزة) / المحجوزة مؤقتاً / حجزها قرب ينتهي ----------
+  const YARD_T = {
+    ar: { btn: "طباعة كشف الساحة", type: "نوع الطباعة", avail: "المتاحة (غير المحجوزة)", temp: "المحجوزة مؤقتاً", soon: "حجزها قرب ينتهي", all: "الكل",
+      tAvail: "كشف الشاحنات المتاحة (غير المحجوزة) — للساحة", tTemp: "كشف الشاحنات المحجوزة مؤقتاً — للساحة", tSoon: "كشف الشاحنات التي قرب ينتهي حجزها — للساحة", tMix: "كشف الساحة",
+      printed: "تاريخ الطباعة", sheet: "تاريخ شيت الستوك", total: "العدد", n: "#", vin: "آخر 5 أرقام من الهيكل", color: "اللون", model: "الطراز", km: "الممشى", loc: "الموقع", note: "الحالة / الحجز",
+      none: "غير محدد", kmUnit: "كم", noStock: "لا توجد بيانات ستوك بعد. ارفع نسخة الستوك أولاً.", empty: "لا توجد شاحنات مطابقة لهذا الاختيار في الستوك.", noPick: "اختر نوع طباعة واحداً على الأقل.",
+      sAvail: "متاحة", sTemp: "حجز مؤقت", left: "متبقي", days: "يوم", day1: "يوم واحد", day2: "يومان", daysFew: "أيام", expired: "انتهى الحجز منذ", today: "ينتهي اليوم", unknown: "الانتهاء غير معروف", est: "تقديري", customer: "العميل", foot: "JuffaliTrucks — للساحة", soonNote: "قرب ينتهي: يومان أو أقل" },
+    en: { btn: "Print yard sheet", type: "Print type", avail: "Available (unreserved)", temp: "Temporarily reserved", soon: "Reservation expiring soon", all: "All",
+      tAvail: "Available trucks (not reserved) — yard sheet", tTemp: "Temporarily reserved trucks — yard sheet", tSoon: "Trucks with reservations expiring soon — yard sheet", tMix: "Yard sheet",
+      printed: "Printed", sheet: "Stock sheet date", total: "Count", n: "#", vin: "Last 5 digits of chassis", color: "Color", model: "Model", km: "Mileage", loc: "Location", note: "Status / reservation",
+      none: "Not specified", kmUnit: "km", noStock: "No stock data yet. Upload the stock sheet first.", empty: "No trucks match this selection in stock.", noPick: "Select at least one print type.",
+      sAvail: "Available", sTemp: "Temporary reservation", left: "left", days: "days", day1: "day", expired: "Reservation expired", today: "Expires today", unknown: "Expiry unknown", est: "estimated", customer: "Customer", foot: "JuffaliTrucks — yard sheet", soonNote: "Expiring soon: 2 days or less" },
+    de: { btn: "Hofliste drucken", type: "Druckart", avail: "Verfügbar (nicht reserviert)", temp: "Vorübergehend reserviert", soon: "Reservierung läuft bald ab", all: "Alle",
+      tAvail: "Verfügbare Lkw (nicht reserviert) — Hofliste", tTemp: "Vorübergehend reservierte Lkw — Hofliste", tSoon: "Lkw mit bald ablaufender Reservierung — Hofliste", tMix: "Hofliste",
+      printed: "Gedruckt", sheet: "Datum der Bestandsliste", total: "Anzahl", n: "#", vin: "Letzte 5 Ziffern der Fahrgestellnr.", color: "Farbe", model: "Modell", km: "Kilometerstand", loc: "Standort", note: "Status / Reservierung",
+      none: "Nicht angegeben", kmUnit: "km", noStock: "Noch keine Bestandsdaten. Laden Sie zuerst die Bestandsliste hoch.", empty: "Keine Lkw entsprechen dieser Auswahl.", noPick: "Wählen Sie mindestens eine Druckart.",
+      sAvail: "Verfügbar", sTemp: "Vorübergehende Reservierung", left: "verbleibend", days: "Tage", day1: "Tag", expired: "Reservierung abgelaufen seit", today: "Läuft heute ab", unknown: "Ablauf unbekannt", est: "geschätzt", customer: "Kunde", foot: "JuffaliTrucks — Hofliste", soonNote: "Läuft bald ab: 2 Tage oder weniger" },
+  };
+  const yardLang = () => { const l = window.I18N && I18N.lang; return l === "en" || l === "de" ? l : "ar"; };
+  const yardT = () => YARD_T[yardLang()];
+  const YARD_SOON_DAYS = 2; // نفس حد التطبيق «تنتهي خلال يومين أو أقل»
+  const YARD_KEY = "juffali.stock.yardPrint";
+
+  /* متاح وغير محجوز فقط: الحالة «متاح» في الشيت، بلا حجز مبدئي/مؤكد/إيقاف، وبلا أي نص حجز أو اسم عميل أو رمز بائع على الصف. */
+  function yardIsFree(r) {
+    if (clean(r.status) !== "Available") return false;
+    if (dealState(r) !== "available") return false;
+    if (clean(r.booking)) return false;
+    const res = clean(r.rawReservation);
+    if (res && res !== "0") return false;
+    if (clean(r.customer)) return false;
+    if (clean(r.salesperson)) return false;
+    return true;
+  }
+  /* محجوزة مؤقتاً = حجز مبدئي (Reservation status = -1 أو Status «Pending» أو نص حجز غير مؤكد) حسب تصنيف التطبيق dealState = reserved. المؤكد (تمت) والموقوف مستبعدان. */
+  const yardIsTemp = (r) => dealState(r) === "reserved";
+  function yardDaysLeft(r) { return reservationInfo(r).days; }
+  function yardIsSoon(r) { if (!yardIsTemp(r)) return false; const d = yardDaysLeft(r); return d !== null && d <= YARD_SOON_DAYS; }
+
+  function yardSelection() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(YARD_KEY) || "null"); } catch (err) { v = null; }
+    if (!v || typeof v !== "object") return { avail: true, temp: false, soon: false };
+    return { avail: !!v.avail, temp: !!v.temp, soon: !!v.soon };
+  }
+  function yardSaveSelection(sel) { try { localStorage.setItem(YARD_KEY, JSON.stringify(sel)); } catch (err) { /* */ } }
+
+  function yardLast5(vin) { return String(vin || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-5); }
+  function yardMileage(v) {
+    const s = clean(v);
+    if (!s) return "—";
+    const n = Number(s.replace(/[,\s]/g, "").replace(/km/i, ""));
+    if (!isFinite(n)) return s;
+    return n.toLocaleString("en-US") + " " + yardT().kmUnit;
+  }
+  function yardDayWord(n) {
+    const T = yardT();
+    if (yardLang() === "ar") { if (n === 1) return T.day1; if (n === 2) return T.day2; if (n >= 3 && n <= 10) return n + " " + T.daysFew; return n + " " + T.days; }
+    return n + " " + (n === 1 ? T.day1 : T.days);
+  }
+  function yardNote(item) {
+    const T = yardT(), r = item.row;
+    if (item.kind === "avail") return T.sAvail;
+    const info = reservationInfo(r);
+    let s = T.sTemp;
+    if (info.days === null) s += " · " + T.unknown;
+    else if (info.days < 0) s += " · " + T.expired + " " + (yardLang() === "ar" && -info.days === 2 ? "يومين" : yardDayWord(-info.days));
+    else if (info.days === 0) s += " · " + T.today;
+    else s += " · " + T.left + " " + yardDayWord(info.days);
+    if (info.expiry) s += " (" + dmy(info.expiry) + (info.estimated ? "، " + T.est : "") + ")";
+    if (clean(r.customer)) s += " · " + T.customer + ": " + clean(r.customer);
+    return s;
+  }
+  function yardBuild(sel) {
+    const rows = mergedRows();
+    const out = [], seen = new Set();
+    const push = (r, kind) => { const k = String(r.vin).toUpperCase(); if (seen.has(k)) return; seen.add(k); out.push({ row: r, kind: kind }); };
+    if (sel.avail) rows.filter(yardIsFree).forEach((r) => push(r, "avail"));
+    if (sel.soon) rows.filter(yardIsSoon).forEach((r) => push(r, "soon"));
+    if (sel.temp) rows.filter(yardIsTemp).forEach((r) => push(r, "temp"));
+    const coll = new Intl.Collator(yardLang() === "ar" ? "ar" : "en", { numeric: true, sensitivity: "base" });
+    out.sort((a, b) => {
+      const la = clean(a.row.location), lb = clean(b.row.location);
+      if (!la !== !lb) return la ? -1 : 1;
+      return coll.compare(la, lb) || coll.compare(modelLabel(a.row), modelLabel(b.row)) || coll.compare(yardLast5(a.row.vin), yardLast5(b.row.vin));
+    });
+    return out;
+  }
+  function yardSheetDate() {
+    const S = stockS();
+    const d = S && S.data;
+    const day = riyadhDayOf(d && (d.sourceModified || d.updatedAt));
+    return day ? dmy(day) : "";
+  }
+  function yardEnsureStyle() {
+    if (document.getElementById("yard-style")) return;
+    const st = document.createElement("style");
+    st.id = "yard-style";
+    st.textContent = [
+      "#yard-print { display: none; }",
+      ".yard-tools { margin-inline-start: auto; align-self: center; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }",
+      ".yard-types { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-size: .88rem; padding: 4px 10px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; }",
+      ".yard-types label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }",
+      ".yard-types .yard-types-title { font-weight: 700; }",
+      ".yard-print-btn { white-space: nowrap; font-weight: 700; }",
+      "@media (max-width: 700px) { .yard-tools { margin-inline-start: 0; width: 100%; } }",
+      "@media print {",
+      "  body.print-yard > *:not(#yard-print) { display: none !important; }",
+      "  body.print-yard #yard-print { display: block !important; background: #fff; color: #000; page: yardpage; }",
+      "  @page yardpage { size: A4 portrait; margin: 12mm 10mm 14mm; }",
+      "}",
+      "#yard-print .yd { font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Arial, sans-serif; color: #000; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
+      "#yard-print .yd-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 8mm; border-bottom: 3px solid #ee7203; padding-bottom: 3mm; margin-bottom: 4mm; }",
+      "#yard-print .yd-brand { font-size: 15pt; font-weight: 800; color: #ee7203; }",
+      "#yard-print .yd h1 { margin: 1mm 0 0; font-size: 15pt; color: #000; }",
+      "#yard-print .yd-meta { font-size: 9.5pt; line-height: 1.6; text-align: end; color: #000; }",
+      "#yard-print .yd-meta b { font-size: 12pt; }",
+      "#yard-print table { width: 100%; border-collapse: collapse; font-size: 11pt; }",
+      "#yard-print thead { display: table-header-group; }",
+      "#yard-print tr { break-inside: avoid; page-break-inside: avoid; }",
+      "#yard-print th, #yard-print td { border: 1px solid #333; padding: 1.8mm 2mm; color: #000; vertical-align: middle; text-align: start; }",
+      "#yard-print th { background: #1f2937; color: #fff; font-weight: 700; font-size: 10.5pt; }",
+      "#yard-print tbody tr:nth-child(even) td { background: #f1f1f1; }",
+      "#yard-print td.yd-n, #yard-print th.yd-n { text-align: center; width: 9mm; }",
+      "#yard-print td.yd-vin { font-family: Consolas, 'Courier New', monospace; font-weight: 800; font-size: 15pt; letter-spacing: 1.5px; text-align: center; direction: ltr; white-space: nowrap; }",
+      "#yard-print td.yd-km { white-space: nowrap; direction: ltr; }",
+      "#yard-print td.yd-note { font-size: 9pt; }",
+      "#yard-print tr.yd-soon td.yd-note { font-weight: 700; }",
+      "#yard-print tr.yd-group td { background: #fde7d3 !important; font-weight: 800; font-size: 11.5pt; border-top: 2px solid #333; }",
+      "#yard-print .yd-foot { margin-top: 4mm; font-size: 8.5pt; color: #333; }",
+    ].join("\n");
+    document.head.appendChild(st);
+  }
+  function printYardSheet() {
+    const T = yardT();
+    const S = stockS();
+    const rows = (S && S.data && Array.isArray(S.data.rows)) ? S.data.rows : [];
+    const say = (m) => { if (typeof toast === "function") toast(m); else alert(m); };
+    if (!rows.length) { say(T.noStock); return; }
+    const sel = yardSelection();
+    if (!sel.avail && !sel.temp && !sel.soon) { say(T.noPick); return; }
+    const list = yardBuild(sel);
+    if (!list.length) { say(T.empty); return; }
+    yardEnsureStyle();
+    const lang = yardLang();
+    const dir = lang === "ar" ? "rtl" : "ltr";
+    const picked = [sel.avail ? "avail" : "", sel.temp ? "temp" : "", sel.soon ? "soon" : ""].filter(Boolean);
+    const names = { avail: T.avail, temp: T.temp, soon: T.soon };
+    const title = picked.length === 1 ? (picked[0] === "avail" ? T.tAvail : picked[0] === "temp" ? T.tTemp : T.tSoon) : T.tMix + " — " + picked.map((p) => names[p]).join(" + ");
+    const withNote = sel.temp || sel.soon || list.some((x) => x.kind !== "avail");
+    const all = mergedRows();
+    const counts = { avail: all.filter(yardIsFree).length, temp: all.filter(yardIsTemp).length, soon: all.filter(yardIsSoon).length };
+    const countText = picked.length === 1 ? String(list.length) : list.length + " (" + picked.map((p) => names[p] + ": " + counts[p]).join(" · ") + ")";
+    const now = I18N.dtf("-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
+    const sheet = yardSheetDate();
+    const cols = withNote ? 7 : 6;
+    let prevLoc = null, body = "";
+    list.forEach((item, i) => {
+      const r = item.row;
+      const loc = clean(r.location) || T.none;
+      if (loc !== prevLoc) {
+        const count = list.filter((x) => (clean(x.row.location) || T.none) === loc).length;
+        body += '<tr class="yd-group"><td colspan="' + cols + '">' + e(T.loc) + ": " + e(loc) + " (" + count + ")</td></tr>";
+        prevLoc = loc;
+      }
+      body += '<tr class="yd-' + item.kind + '"><td class="yd-n">' + (i + 1) + '</td><td class="yd-vin">' + e(yardLast5(r.vin)) + "</td><td>" + e(clean(r.color) || "—") + "</td><td>" + e(modelLabel(r)) + (clean(r.year) ? " <small>(" + e(clean(r.year)) + ")</small>" : "") + '</td><td class="yd-km">' + e(yardMileage(r.mileage)) + "</td><td>" + e(loc) + "</td>" + (withNote ? '<td class="yd-note">' + e(yardNote(item)) + "</td>" : "") + "</tr>";
+    });
+    let host = document.getElementById("yard-print");
+    if (!host) { host = document.createElement("div"); host.id = "yard-print"; document.body.appendChild(host); }
+    host.setAttribute("data-i18n-skip", "");
+    host.innerHTML = '<div class="yd" dir="' + dir + '" lang="' + lang + '"><div class="yd-head"><div><div class="yd-brand">JuffaliTrucks</div><h1>' + e(title) + '</h1></div>'
+      + '<div class="yd-meta"><div>' + e(T.printed) + ": <bdi>" + e(now) + "</bdi></div>" + (sheet ? "<div>" + e(T.sheet) + ": <bdi>" + e(sheet) + "</bdi></div>" : "")
+      + "<div>" + e(T.total) + ": <b>" + e(countText) + "</b></div>" + (sel.soon ? "<div>" + e(T.soonNote) + "</div>" : "") + "</div></div>"
+      + '<table><thead><tr><th class="yd-n">' + e(T.n) + "</th><th>" + e(T.vin) + "</th><th>" + e(T.color) + "</th><th>" + e(T.model) + "</th><th>" + e(T.km) + "</th><th>" + e(T.loc) + "</th>" + (withNote ? "<th>" + e(T.note) + "</th>" : "") + "</tr></thead><tbody>" + body + "</tbody></table>"
+      + '<div class="yd-foot">' + e(T.foot) + " · " + e(myLabel()) + "</div></div>";
+    const old = document.title;
+    document.title = "Juffali-Yard-" + myLabel().replace(/\s*-\s*/g, "-") + "-" + riyadhToday();
+    document.body.classList.add("print-yard");
+    let restored = false;
+    const done = () => { if (restored) return; restored = true; document.title = old; document.body.classList.remove("print-yard"); window.removeEventListener("afterprint", done); };
+    window.addEventListener("afterprint", done);
+    window.print();
+  }
+
+  /* أدوات الطباعة في رأس شاشة الستوك (تُضاف بعد كل إعادة بناء للشاشة) */
+  function yardMountButton() {
+    yardEnsureStyle();
+    const root = document.getElementById("stock-root");
+    if (!root) return;
+    const head = root.querySelector(".page-head");
+    if (!head) return;
+    const lang = yardLang();
+    const existing = head.querySelector(".yard-tools");
+    if (existing) { if (existing.dataset.lang !== lang) { existing.remove(); } else return; }
+    const T = yardT(), sel = yardSelection();
+    const box = document.createElement("div");
+    box.className = "yard-tools no-print";
+    box.dataset.lang = lang;
+    box.setAttribute("data-i18n-skip", "");
+    const cb = (k, label) => '<label><input type="checkbox" data-yard-type="' + k + '"' + (sel[k] ? " checked" : "") + "> " + e(label) + "</label>";
+    box.innerHTML = '<div class="yard-types" role="group"><span class="yard-types-title">' + e(T.type) + ":</span>" + cb("avail", T.avail) + cb("temp", T.temp) + cb("soon", T.soon) + "</div>"
+      + '<button type="button" class="btn primary yard-print-btn" data-yard-print>' + e(T.btn) + "</button>";
+    head.appendChild(box);
+  }
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-yard-print]")) { event.preventDefault(); printYardSheet(); }
+  });
+  document.addEventListener("change", (event) => {
+    const t = event.target;
+    if (t && t.matches && t.matches("[data-yard-type]")) {
+      const sel = yardSelection();
+      sel[t.dataset.yardType] = t.checked;
+      yardSaveSelection(sel);
+    }
+  });
+  (function () {
+    let queued = false;
+    const mo = new MutationObserver(() => {
+      if (queued) return;
+      queued = true;
+      setTimeout(() => { queued = false; yardMountButton(); }, 0);
+    });
+    const start = () => { mo.observe(document.body, { childList: true, subtree: true }); yardMountButton(); };
+    if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+  })();
+
 })();

@@ -201,6 +201,90 @@
     return rows;
   }
 
+  // ===== المواصفات الإضافية المؤكدة (من window.TRUCK_SPECS_CATALOG) =====
+  const OPT_T = {
+    en: { title: "Optional Verified Specifications", sub: "Official Mercedes-Benz data. Tick what to add after the basic specifications.", model: "Catalog model", auto: "Auto (matched)", all: "Select all", none: "Clear", src: "Source", srcNote: "Official data sheet from another market – confirm against the actual truck.", match: "Match with chassis", missing: "This model is not in the verified catalog yet. Pick a catalog model above or keep only the basic specifications.", sel: "selected", rajhi: "Al Rajhi quotes are one page: check the preview after adding rows.", nocat: "Verified catalog not loaded.", partial: "Partial data only" },
+    ar: { title: "المواصفات الإضافية المؤكدة", sub: "بيانات رسمية من مرسيدس-بنز. حدّد ما تريد إضافته بعد المواصفات الأساسية.", model: "طراز الكتالوج", auto: "تلقائي (مطابق)", all: "تحديد الكل", none: "مسح", src: "المصدر", srcNote: "ورقة بيانات رسمية من سوق آخر – طابقها مع الشاحنة الفعلية.", match: "طابق مع الشاسيه", missing: "هذا الطراز غير موجود في الكتالوج المؤكد بعد. اختر طرازاً من الكتالوج أعلاه أو اكتفِ بالمواصفات الأساسية.", sel: "محدد", rajhi: "عرض الراجحي صفحة واحدة: راجع المعاينة بعد إضافة البنود.", nocat: "كتالوج المواصفات المؤكدة غير محمّل.", partial: "بيانات جزئية فقط" },
+    de: { title: "Optionale geprüfte Spezifikationen", sub: "Offizielle Mercedes-Benz-Daten. Wählen Sie, was nach den Basisdaten ergänzt wird.", model: "Katalog-Modell", auto: "Automatisch (zugeordnet)", all: "Alle wählen", none: "Leeren", src: "Quelle", srcNote: "Offizielles Datenblatt aus einem anderen Markt – mit dem tatsächlichen Fahrzeug abgleichen.", match: "Mit Fahrgestell abgleichen", missing: "Dieses Modell ist noch nicht im geprüften Katalog. Wählen Sie oben ein Katalog-Modell oder bleiben Sie bei den Basisdaten.", sel: "gewählt", rajhi: "Al-Rajhi-Angebote sind einseitig: Vorschau nach dem Hinzufügen prüfen.", nocat: "Geprüfter Katalog nicht geladen.", partial: "Nur Teildaten" },
+  };
+  const OPT_GROUPS = [
+    { k: "engine", cats: ["engine"], en: "Engine", ar: "المحرك", de: "Motor" },
+    { k: "transmission", cats: ["transmission"], en: "Transmission", ar: "ناقل الحركة", de: "Getriebe" },
+    { k: "chassis", cats: ["chassis"], en: "Axles & Chassis", ar: "المحاور والشاسيه", de: "Achsen & Fahrgestell" },
+    { k: "brakes", cats: ["brakes"], en: "Brakes", ar: "المكابح", de: "Bremsen" },
+    { k: "cab", cats: ["cab"], en: "Cab", ar: "الكابينة", de: "Fahrerhaus" },
+    { k: "tanks", cats: ["fuel", "weights", "dimensions"], en: "Tanks, Weights & Dimensions", ar: "الخزانات والأوزان والأبعاد", de: "Tanks, Gewichte & Maße" },
+    { k: "safety", cats: ["safety"], en: "Safety", ar: "الأمان", de: "Sicherheit" },
+  ];
+  function uiLang() {
+    let l = "en";
+    try { l = (window.I18N && window.I18N.lang) || localStorage.getItem("juffali.lang") || "en"; } catch (x) { /* */ }
+    return l === "ar" || l === "de" ? l : "en";
+  }
+  function specCatalog() { const c = window.TRUCK_SPECS_CATALOG; return c && Array.isArray(c.models) ? c : null; }
+  function catModelByKey(k) { const c = specCatalog(); return c ? (c.models.find((m) => m.modelKey === k) || null) : null; }
+  function matchCatalogText(text) {
+    const c = specCatalog();
+    const t = String(text || "").toLowerCase().replace(/\s+/g, " ").trim();
+    if (!c || !t) return null;
+    const exact = c.models.find((m) => (m.appliesToTruckModels || []).some((n) => String(n).toLowerCase().trim() === t));
+    if (exact) return exact;
+    const fam = (t.match(/actros|arocs|axor|atego/) || [])[0];
+    const numM = t.match(/\b(\d{3,4})\b/);
+    if (!fam || !numM) return null;
+    const gen = (t.match(/mp[345]/) || [])[0] || "";
+    let best = null, bs = 0;
+    c.models.forEach((m) => {
+      const n = String(m.name || "").toLowerCase();
+      if (n.indexOf(fam) < 0 || n.indexOf(numM[1]) < 0) return;
+      let sc = 1;
+      const mg = (n.match(/mp[345]/) || [])[0] || "";
+      if (gen && mg === gen) sc += 2; else if (gen && mg && mg !== gen) sc -= 1;
+      if (sc > bs) { bs = sc; best = m; }
+    });
+    return best;
+  }
+  function activeCatModel(doc) {
+    const c = specCatalog();
+    if (!c) return null;
+    if (doc.optModel) return catModelByKey(doc.optModel);
+    let typed = false;
+    for (let i = 0; i < (doc.lines || []).length; i++) { const tx = String(doc.lines[i].model || "").trim(); if (!tx) continue; typed = true; const hit = matchCatalogText(tx); if (hit) return hit; }
+    if (typed) return null; // موديل مكتوب غير موجود في الكتالوج المؤكد
+    return c.models.find((m) => (m.appliesToPresetKeys || []).indexOf(doc.specPreset) >= 0) || null;
+  }
+  // الصفوف المضافة للعرض فقط: لا تغيّر specRows الأساسية أبداً
+  function optRows(doc, lang) {
+    const m = activeCatModel(doc);
+    const sel = doc.optSpecs || [];
+    if (!m || !sel.length) return [];
+    const en = lang === "en";
+    return (m.optionalSpecs || []).filter((s) => sel.indexOf(s.id) >= 0).map((s) => ({ l: en ? s.label_en : s.label_ar, v: en ? s.text_en : s.text_ar }));
+  }
+  function optSpecsPanel(d) {
+    const UL = uiLang(), T = OPT_T[UL];
+    const c = specCatalog();
+    if (!c) return `<section class="q-panel q-opt" data-i18n-skip="1"><h2>${e(T.title)}</h2><p class="muted">${e(T.nocat)}</p></section>`;
+    const m = activeCatModel(d);
+    const sel = d.optSpecs || [];
+    const modelSel = `<label class="field"><span>${e(T.model)}</span><select data-qa-change="opt-model"><option value="">${e(T.auto)}${!d.optModel && m ? " — " + e(m.name) : ""}</option>${c.models.map((x) => opt(x.modelKey, x.name, d.optModel)).join("")}</select></label>`;
+    let body = "";
+    if (!m) body = `<p class="q-opt-missing">${e(T.missing)}</p>`;
+    else {
+      const specs = m.optionalSpecs || [];
+      const nSel = specs.filter((s) => sel.indexOf(s.id) >= 0).length;
+      const src = (m.sources || []).map((s) => `<a href="${e(s.url)}" target="_blank" rel="noopener noreferrer">${e(s.title)}</a>`).join("<br>");
+      const groups = OPT_GROUPS.map((g) => {
+        const items = specs.filter((s) => g.cats.indexOf(s.category) >= 0);
+        if (!items.length) return "";
+        return `<div class="q-opt-group"><h3>${e(g[UL])}</h3>${items.map((s) => `<label class="q-opt-item"><input type="checkbox" data-qa-change="opt-spec" data-id="${e(s.id)}" ${sel.indexOf(s.id) >= 0 ? "checked" : ""}><span class="q-opt-txt"><b>${e(s["label_" + UL] || s.label_en)}</b>${s.varies_by_vehicle ? ` <em class="q-opt-badge">${e(T.match)}</em>` : ""}<small>${e(UL === "ar" ? s.text_ar : s.text_en)}</small></span></label>`).join("")}</div>`;
+      }).join("");
+      body = `<div class="q-opt-src"><b>${e(T.src)}:</b> ${src}<br><small class="muted">${e(T.srcNote)}${m.coverage && String(m.coverage).indexOf("partial") === 0 ? " · " + e(T.partial) : ""}</small>${m.note ? `<br><small class="muted">${e(m.note)}</small>` : ""}</div>
+        <div class="inline q-opt-actions"><button class="btn small" type="button" data-qa="opt-all">${e(T.all)}</button><button class="btn small" type="button" data-qa="opt-none">${e(T.none)}</button><small class="muted">${nSel} / ${specs.length} ${e(T.sel)}</small></div>${groups}`;
+    }
+    return `<section class="q-panel q-opt" data-i18n-skip="1"><h2>${e(T.title)}</h2><p class="muted">${e(T.sub)}${isRajhi(d) ? " " + e(T.rajhi) : ""}</p>${modelSel}${body}</section>`;
+  }
+
   // نصوص افتراضية
   const TXT = {
     ar: {
@@ -273,10 +357,10 @@
       id: qid("qd"), type: type, number: number || "", date: today(),
       bank: "مصرف الراجحي", customer: "", customerId: "", attention: "", financier: "",
       showTitle: false, itemLabel: "", headline: "", intro: TXT[L].intro,
-      specPreset: m.k, specRows: [], specAuto: true,
+      specPreset: m.k, specRows: [], specAuto: true, optSpecs: [], optModel: "",
       addon: { kind: "ثلاجة", other: "", price: "", vat: "", vatManual: false },
       lines: [blankLine(L)], vins: [], regFee: "",
-      incl: incl, inclCustom: [],
+      incl: incl, inclCustom: [], incFormat: "bullets", excFormat: "bullets", incCustomText: null, excCustomText: null,
       mileageNote: "", notes: "", validity: TXT[L].validity, delivery: TXT[L].delivery, payment: TXT[L].payment,
       show: { words: true, validity: true, delivery: true, payment: true, closing: true, signer2: true },
       rajhiNote: TXT.ar.rajhiNote, nameLine: st.rajhiName, phoneLine: st.rajhiPhone,
@@ -367,6 +451,55 @@
     return lang === "en" ? `(excluding ${joinList(list, "en")})` : `(لا يشمل ${joinList(list, "ar")})`;
   }
 
+  // ===== صيغة «يشمل / لا يشمل»: نقاط / جنب بعض / عبارة، مع تعديل يدوي =====
+  const INCF_T = {
+    en: { inc: "Includes", exc: "Does not include", fmt: "Format", bullets: "Bullet points", inline: "Side by side", sentence: "Written sentence", word: "Wording (editable – shown in the quote)", reset: "Reset to auto", auto: "Auto (follows the ticked items)", custom: "Custom wording", head: "Includes / Does not include – format & wording" },
+    ar: { inc: "يشمل", exc: "لا يشمل", fmt: "الصيغة", bullets: "نقاط", inline: "جنب بعض", sentence: "عبارة مصاغة", word: "الصياغة (قابلة للتعديل – تظهر في العرض)", reset: "إعادة للتلقائي", auto: "تلقائي (يتبع البنود المحددة)", custom: "صياغة مخصصة", head: "يشمل / لا يشمل – الصيغة والصياغة" },
+    de: { inc: "Enthält", exc: "Enthält nicht", fmt: "Format", bullets: "Aufzählung", inline: "Nebeneinander", sentence: "Satz", word: "Wortlaut (editierbar – erscheint im Angebot)", reset: "Auf Auto zurücksetzen", auto: "Automatisch (folgt den gewählten Punkten)", custom: "Eigener Wortlaut", head: "Enthält / Enthält nicht – Format & Wortlaut" },
+  };
+  function inclFormat(doc, which) { const f = doc[which + "Format"]; return f === "inline" || f === "sentence" ? f : "bullets"; }
+  function inclCustomText(doc, which) { const v = doc[which + "CustomText"]; return typeof v === "string" ? v : null; }
+  function lowerFirst(s) { return /^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s; }
+  function inclSentence(items, which, lang) {
+    if (!items.length) return "";
+    if (lang === "en") {
+      const li = items.map((x) => lowerFirst(String(x).replace(/ \(.*\)$/, "")));
+      const j = li.length === 1 ? li[0] : li.slice(0, -1).join(", ") + (which === "exc" ? " or " : " and ") + li[li.length - 1];
+      return (which === "exc" ? "Does not include " : "Includes ") + j + ".";
+    }
+    if (which === "exc") return "لا يشمل " + items.join(" ولا ") + ".";
+    return "يشمل " + joinList(items, "ar") + ".";
+  }
+  function inclAutoText(items, which, fmt, lang) {
+    if (!items.length) return "";
+    if (fmt === "inline") return items.join(" · ");
+    if (fmt === "sentence") return inclSentence(items, which, lang);
+    return items.join("\n");
+  }
+  function inclPanel(d) {
+    const UL = uiLang(), T = INCF_T[UL], L = docLang(Q.draft, d), lists = inclLists(d, L), P = "docs." + Q.docIdx;
+    const side = (which) => {
+      const items = lists[which], fmt = inclFormat(d, which), cu = inclCustomText(d, which);
+      const val = cu !== null ? cu : inclAutoText(items, which, fmt, L);
+      return `<div class="q-incfmt-side"><h3>${e(T[which])}</h3>
+        <label class="field"><span>${e(T.fmt)}</span><select data-qa-change="${which}-format">${["bullets", "inline", "sentence"].map((f) => opt(f, T[f], fmt)).join("")}</select></label>
+        <label class="field"><span>${e(T.word)}</span><textarea rows="3" dir="${L === "en" ? "ltr" : "rtl"}" data-qf="${P}.${which}CustomText" data-incauto="${which}">${e(val)}</textarea></label>
+        <div class="inline"><button class="btn small" type="button" data-qa="${which}-reset">${e(T.reset)}</button><small class="muted" data-incstate="${which}">${e(cu !== null ? T.custom : T.auto)}</small></div></div>`;
+    };
+    return `<div class="q-incfmt" data-i18n-skip="1"><h3 class="q-incfmt-h">${e(T.head)}</h3><div class="q-incfmt-grid">${side("inc")}${side("exc")}</div></div>`;
+  }
+  // يُحدّث مربعات النص التلقائية دون المساس بما كتبه المستخدم
+  function syncInclTexts(d, L) {
+    const lists = inclLists(d, L), T = INCF_T[uiLang()];
+    ["inc", "exc"].forEach((w) => {
+      const ta = document.querySelector(`[data-incauto="${w}"]`);
+      const st = document.querySelector(`[data-incstate="${w}"]`);
+      const cu = inclCustomText(d, w);
+      if (st) st.textContent = cu !== null ? T.custom : T.auto;
+      if (ta && cu === null && document.activeElement !== ta) ta.value = inclAutoText(lists[w], w, inclFormat(d, w), L);
+    });
+  }
+
   // ===================== بناء مستند الطباعة (كتل تُقسّم على صفحات) =====================
   function B(html, opts) { return Object.assign({ html: html }, opts || {}); }
   function sigBlock(doc, lang) {
@@ -409,13 +542,17 @@
     return out;
   }
   function inclBlocks(doc, lang) {
-    const { inc, exc } = inclLists(doc, lang);
+    const lists = inclLists(doc, lang);
     const out = [];
-    const sec = (title, items) => {
-      out.push(B(`<h3 class="qd-h"><u>${e(title)}</u></h3><ul class="qd-ul">${items.map((x) => `<li>${e(x)}</li>`).join("")}</ul>`));
-    };
-    if (inc.length) sec(lang === "en" ? "Price includes:" : "السعر شامل:", inc);
-    if (exc.length) sec(lang === "en" ? "Prices exclude:" : "الأسعار غير شاملة:", exc);
+    [["inc", lang === "en" ? "Price includes:" : "السعر شامل:"], ["exc", lang === "en" ? "Prices exclude:" : "الأسعار غير شاملة:"]].forEach(([which, title]) => {
+      const items = lists[which], fmt = inclFormat(doc, which), cu = inclCustomText(doc, which);
+      const text = cu !== null ? cu : inclAutoText(items, which, fmt, lang);
+      if (!String(text).trim()) return;
+      if (fmt === "sentence") { out.push(B(`<p class="qd-p qd-incl-s">${nl2br(text)}</p>`)); return; }
+      if (fmt === "inline") { out.push(B(`<h3 class="qd-h"><u>${e(title)}</u></h3><p class="qd-p">${nl2br(text)}</p>`)); return; }
+      const lines = String(text).split(/\n+/).map((x) => x.replace(/^\s*[•\-–*·]\s*/, "").trim()).filter(Boolean);
+      out.push(B(`<h3 class="qd-h"><u>${e(title)}</u></h3><ul class="qd-ul">${lines.map((x) => `<li>${e(x)}</li>`).join("")}</ul>`));
+    });
     return out;
   }
   function termBlocks(doc, lang) {
@@ -445,7 +582,7 @@
     blocks.push(B(`<p class="qd-p qd-greet"><b>${en ? "Dear Sirs," : "بعد التحية ..."}</b></p><p class="qd-p">${nl2br(doc.intro)}</p>`));
     if (doc.itemLabel) blocks.push(B(`<p class="qd-p"><b><u>${e(doc.itemLabel)}</u></b></p>`, { keep: true }));
     blocks.push(B(`<p class="qd-headline"><i>❖</i> <b><u>${e(doc.headline || autoHeadline(doc, lang))}</u></b></p>`, { keep: true }));
-    const spec = (doc.specRows || []).filter((r) => String(r.l || "").trim() || String(r.v || "").trim());
+    const spec = (doc.specRows || []).concat(optRows(doc, lang)).filter((r) => String(r.l || "").trim() || String(r.v || "").trim());
     if (spec.length) blocks.push(B(`<table class="qd-spec">${spec.map((r) => `<tr><th>${e(r.l)}</th><td class="qd-colon">:</td><td>${e(r.v)}</td></tr>`).join("")}</table>`, { split: true }));
     // جدول الأسعار
     const anyMil = doc.lines.some((l) => String(l.mileage || "").trim());
@@ -479,7 +616,7 @@
     blocks.push(B(`<div class="qd-rq"><h1 class="qd-rtitle">Quotation</h1><div class="qd-rdate" dir="ltr">${e(dmy(doc.date))}</div></div>`));
     blocks.push(B(`<div class="qd-rto"><p><b>المكرمون ${e(doc.bank || "مصرف الراجحي")}</b></p><p><b>المكرمون ${e(doc.customer || "")}</b></p><p><b>تحية طيبة وبعد:</b></p></div>`));
     blocks.push(B(`<h3 class="qd-h qd-h-plain"><i>❖</i> المواصفات:</h3>`, { keep: true }));
-    const spec = (doc.specRows || []).filter((r) => String(r.l || "").trim() || String(r.v || "").trim());
+    const spec = (doc.specRows || []).concat(optRows(doc, "ar")).filter((r) => String(r.l || "").trim() || String(r.v || "").trim());
     blocks.push(B(`<table class="qd-t qd-rspec"><tbody>${spec.map((r) => `<tr><th>${e(r.l)}</th><td>${e(r.v)}</td></tr>`).join("")}</tbody></table>`, { split: true }));
     vinBlocks(doc, "ar", true).forEach((b) => blocks.push(b));
     const many = doc.lines.length > 1;
@@ -713,6 +850,7 @@
           <div class="inline"><label class="field"><span>قالب الموديل</span><select data-qa-change="spec-preset">${MODELS.map((m) => opt(m.k, m.name, d.specPreset)).join("")}</select></label><button class="btn" type="button" data-qa="spec-apply">تعبئة المواصفات من القالب</button>${d.specAuto ? "" : `<small class="muted">تم تعديل المواصفات يدوياً.</small>`}</div>
           <div class="q-spec">${specRows}</div><button class="btn small" type="button" data-qa="spec-add">+ سطر مواصفات</button>
         </section>
+        ${optSpecsPanel(d)}
         <section class="q-panel"><h2>أرقام الهياكل (${d.vins.length})</h2>
           ${t.qty && d.vins.length && t.qty !== d.vins.length ? `<p class="errors">عدد الهياكل (${d.vins.length}) لا يساوي الكمية (${t.qty}).</p>` : ""}
           <div class="inline"><button class="btn" type="button" data-qa="paste-toggle">لصق عدة هياكل</button><button class="btn" type="button" data-qa="stock-toggle">اختيار من الستوك</button><button class="btn small" type="button" data-qa="vin-add">+ هيكل</button>${d.vins.length ? `<button class="btn small" type="button" data-qa="vin-clear">مسح الكل</button>` : ""}</div>
@@ -721,7 +859,7 @@
           ${d.vins.length ? `<div class="table-wrap"><table class="q-vintable"><thead><tr><th>#</th><th>رقم الهيكل</th><th>السنة</th><th>الممشى</th><th>اللون</th><th>الصنع</th><th></th></tr></thead><tbody>${vins}</tbody></table></div>` : ""}
         </section>
         <section class="q-panel"><h2>يشمل / لا يشمل</h2><p class="muted">اختر لكل بند: يشمل، لا يشمل، أو لا يظهر في العرض. يُطبع قسم «السعر شامل» و/أو «الأسعار غير شاملة» حسب اختيارك.</p>
-          <div class="q-incl">${incl}</div><button class="btn small" type="button" data-qa="inclc-add">+ بند مخصص</button></section>
+          <div class="q-incl">${incl}</div><button class="btn small" type="button" data-qa="inclc-add">+ بند مخصص</button>${inclPanel(d)}</section>
         <section class="q-panel"><h2>الشروط والملاحظات</h2><div class="grid">
           ${isRajhi(d) ? field(`${P}.rajhiNote`, "ملاحظة إضافية", d.rajhiNote) + field(`${P}.nameLine`, "الاسم", d.nameLine) + field(`${P}.phoneLine`, "رقم الجوال", d.phoneLine, { dir: "ltr" }) : ""}
           ${field(`${P}.validity`, "صلاحية العرض", d.validity, { textarea: true, span: true })}${chk(`${P}.show.validity`, "إظهار صلاحية العرض", d.show.validity)}
@@ -783,6 +921,7 @@
   function refreshLive() {
     const d = cur();
     const L = docLang(Q.draft, d);
+    syncInclTexts(d, L);
     const tt = document.getElementById("q-totals");
     if (tt) tt.innerHTML = totalsHtml(d, L);
     d.lines.forEach((l, i) => {
@@ -833,6 +972,9 @@
     const act = t.dataset.qaChange;
     const d = cur();
     if (act === "lang") { switchLang(t.value); paint(); return; }
+    if (act === "inc-format" || act === "exc-format") { const w = act.slice(0, 3); d[w + "Format"] = t.value; Q.dirty = true; syncInclTexts(d, docLang(Q.draft, d)); schedulePreview(0); return; }
+    if (act === "opt-model") { d.optModel = t.value; d.optSpecs = []; paint(); return; }
+    if (act === "opt-spec") { const id = t.dataset.id; const s = d.optSpecs || (d.optSpecs = []); const ix = s.indexOf(id); if (t.checked && ix < 0) s.push(id); if (!t.checked && ix >= 0) s.splice(ix, 1); Q.dirty = true; schedulePreview(0); const m0 = activeCatModel(d); const cn = t.closest(".q-opt"); const sm = cn && cn.querySelector(".q-opt-actions small"); if (sm && m0) sm.textContent = m0.optionalSpecs.filter((x) => s.indexOf(x.id) >= 0).length + " / " + m0.optionalSpecs.length + " " + OPT_T[uiLang()].sel; return; }
     if (act === "type") { changeType(d, t.value); paint(); return; }
     if (act === "addon-kind") { d.addon.kind = t.value; if (d.specAuto) applySpec(d, "ar"); paint(); return; }
     if (act === "spec-preset") { d.specPreset = t.value; applySpec(d, docLang(Q.draft, d)); d.lines.forEach((l) => { if (!l.model) l.model = modelByKey(t.value).k === "custom" ? "" : modelByKey(t.value).name; }); paint(); return; }
@@ -939,6 +1081,8 @@
     const a = el.dataset.qa;
     const d = cur();
     const i = Number(el.dataset.i);
+    if (a === "opt-all" || a === "opt-none") { const m0 = d && activeCatModel(d); if (m0) { d.optSpecs = a === "opt-all" ? m0.optionalSpecs.map((x) => x.id) : []; Q.dirty = true; paint(); } return; }
+    if (a === "inc-reset" || a === "exc-reset") { const w = a.slice(0, 3); d[w + "CustomText"] = null; Q.dirty = true; syncInclTexts(d, docLang(Q.draft, d)); schedulePreview(0); return; }
     if (a === "new") { Q.draft = blankQuote(); Q.docIdx = 0; Q.view = "edit"; Q.editingId = null; paint(); window.scrollTo(0, 0); return; }
     if (a === "settings") { Q.settingsOpen = !Q.settingsOpen; paint(); return; }
     if (a === "open" || a === "dup") {
@@ -1071,7 +1215,7 @@
   window.QuotesUI = {
     html: html, onOpen: onOpen, paint: paint,
     // للاختبار والاستخدام البرمجي
-    _test: { tafqeetAr: tafqeetAr, wordsEn: wordsEn, blankQuote: blankQuote, blankDoc: blankDoc, blankLine: blankLine, applySpec: applySpec, docTotals: docTotals, renderPages: renderPages, exportPdf: exportPdf, pdfFilename: pdfFilename, parsePaste: parsePaste,
+    _test: { tafqeetAr: tafqeetAr, wordsEn: wordsEn, blankQuote: blankQuote, blankDoc: blankDoc, blankLine: blankLine, optRows: optRows, activeCatModel: activeCatModel, applySpec: applySpec, docTotals: docTotals, renderPages: renderPages, exportPdf: exportPdf, pdfFilename: pdfFilename, parsePaste: parsePaste,
       setDraft: (q) => { Q.draft = q; Q.docIdx = 0; Q.view = "edit"; paint(); }, getDraft: () => Q.draft, changeType: changeType, switchLang: switchLang },
   };
 })();

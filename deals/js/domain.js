@@ -654,7 +654,7 @@ function monthLabel(ym) {
   if (!ym) return "—";
   const [year, month] = ym.split("-");
   const d = new Date(Date.UTC(Number(year), Number(month) - 1, 1));
-  return new Intl.DateTimeFormat("ar-SA-u-nu-latn", { month: "long", year: "numeric", timeZone: "UTC" }).format(d);
+  return I18N.dtf("-u-nu-latn", { month: "long", year: "numeric", timeZone: "UTC" }).format(d);
 }
 
 function priorityName(id) {

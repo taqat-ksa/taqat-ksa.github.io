@@ -40,7 +40,7 @@
     if (!iso) return "—";
     const d = new Date(iso);
     if (isNaN(d)) return "—";
-    return d.toLocaleString("ar-SA-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }) + " (توقيت الرياض)";
+    return I18N.dtf("-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(d) + " (توقيت الرياض)";
   }
   function msConfigured() { return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(CFG.MS_CLIENT_ID || "")); }
   function redirectUri() { return window.location.origin + window.location.pathname.replace(/index\.html$/, ""); }
