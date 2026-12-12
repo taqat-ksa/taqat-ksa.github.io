@@ -484,17 +484,218 @@ function mainHtml() {
 
 function homeHtml() {
   const day = todayISO();
-  const sum = summarize(state, day);
   const actions = buildActions(state, day);
-  const unpriced = state.deals.filter((deal) => !isClosed(deal, state.lists) && !isHoldStage(state.lists, deal.stageId) && balanceOf(deal) === null).length;
-  const cards = [
-    ["مهام اليوم", String(actions.length), ""],
-    ["ديلات نشطة", String(sum.activeDeals), sum.activeTrucks + " شاحنة"],
-    ["متبقي التحصيل", money(sum.confirmedBalance), unpriced ? unpriced + " ديل بلا سعر" : ""],
-    ["محتملون", sum.prospectCount + "/" + PROSPECT_LIMIT, ""],
-  ].map(([label, value, extra]) => `<article class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong>${extra ? `<em>${esc(extra)}</em>` : ""}</article>`).join("");
-  const list = actions.length ? actions.map(actionCard).join("") : `<div class="empty">لا توجد مهام عاجلة اليوم.</div>`;
-  return `<div class="page-head"><div><h1>اليوم</h1><p>${esc(formatDate(day))}</p></div></div><section class="kpis">${cards}</section>${vatCalcHtml()}${window.StockViews ? window.StockViews.homeCardHtml() : ""}<section>${list}</section>`;
+  const d = dashModel(day);
+  setTimeout(dashWatchStock, 0);
+  return `<div class="dash" id="dash">
+    ${dashHeaderHtml(day, actions.length)}
+    <div class="dash-grid">
+      ${dashDealsCard(d)}
+      ${dashValueCard(d)}
+      ${dashProspectsCard(d, day)}
+      ${dashTasksCard(actions)}
+      ${dashStagesCard(d)}
+      ${dashMixCard(d)}
+      ${dashStockCard()}
+      <section class="dash-card dash-vat"><header class="dash-card-head"><h2><span class="dash-num">10</span>حاسبة الضريبة</h2><span class="dash-chip">ضريبة القيمة المضافة 15%</span></header>${vatCalcHtml()}</section>
+      ${dashActivityCard(d)}
+    </div>
+    ${window.StockViews ? window.StockViews.homeCardHtml() : ""}
+  </div>`;
+}
+
+// ---------- لوحة اليوم: البيانات ----------
+function dashModel(day) {
+  const lists = state.lists;
+  const active = state.deals.filter((deal) => !isClosed(deal, lists));
+  const trucksOf = (deal) => (deal.trucks || []).length;
+  let value = 0, paidPriced = 0, collected = 0, remaining = 0, priced = 0, unpriced = 0;
+  active.forEach((deal) => {
+    const price = dealPriceBefore(deal);
+    const paid = numOrNull(deal.amountPaid) || 0;
+    collected += paid;
+    if (price === null) { unpriced++; return; }
+    priced++;
+    value += price;
+    paidPriced += Math.min(paid, price);
+    remaining += Math.max(0, price - paid);
+  });
+  const holds = active.filter((deal) => isHoldStage(lists, deal.stageId)).length;
+  const stageOrder = (lists.stages || []).slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  const stages = stageOrder.map((stage) => {
+    const ds = active.filter((deal) => deal.stageId === stage.id);
+    return { id: stage.id, name: stage.name, short: (stage.shortName && String(stage.shortName).trim()) || stage.name, deals: ds.length, trucks: ds.reduce((s, x) => s + trucksOf(x), 0) };
+  }).filter((s) => s.deals > 0);
+  const mix = TRACKS.map((t) => {
+    const ds = active.filter((deal) => (deal.track || "cash") === t.id);
+    return { id: t.id, name: t.name, deals: ds.length, trucks: ds.reduce((s, x) => s + trucksOf(x), 0) };
+  });
+  const knownTracks = TRACKS.map((t) => t.id);
+  const stray = active.filter((deal) => !knownTracks.includes(deal.track || "cash"));
+  if (stray.length) { const o = mix.find((m) => m.id === "other"); if (o) { o.deals += stray.length; o.trucks += stray.reduce((s, x) => s + trucksOf(x), 0); } }
+  const prospects = activeProspects(state.prospects || []);
+  const events = [];
+  state.deals.forEach((deal) => {
+    const name = customerName(lists, deal.customerId);
+    (deal.activity || []).forEach((a) => { if (a && a.at) events.push({ at: a.at, text: a.text || "", name: name, dealId: deal.id }); });
+  });
+  (state.prospects || []).forEach((p) => { if (p.createdAt && !p.archived) events.push({ at: p.createdAt, text: "عميل محتمل جديد", name: customerName(lists, p.customerId), prospectId: p.id }); });
+  events.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return {
+    active: active, activeCount: active.length, trucks: active.reduce((s, x) => s + trucksOf(x), 0), holds: holds, confirmed: active.length - holds,
+    value: value, collected: collected, paidPriced: paidPriced, remaining: remaining, priced: priced, unpriced: unpriced,
+    stages: stages, mix: mix, prospects: prospects, events: events.slice(0, 5),
+    weighted: summarize(state, day).weighted,
+  };
+}
+const dashNum = (n) => (Number(n) || 0).toLocaleString("en-US", { maximumFractionDigits: 0 });
+function dashSar(n) { return '<span class="dash-sar"><bdi>' + dashNum(n) + '</bdi> <small>ر.س</small></span>'; }
+function dashHead(n, title, extra) { return '<header class="dash-card-head"><h2><span class="dash-num">' + n + '</span>' + esc(title) + '</h2>' + (extra || "") + '</header>'; }
+function dashGo(screen, label) { return '<button class="dash-link" type="button" data-action="nav" data-screen="' + screen + '">' + esc(label) + ' <span aria-hidden="true" class="dash-arrow">›</span></button>'; }
+
+// 1) الترويسة والإجراءات السريعة
+function dashHeaderHtml(day, taskCount) {
+  const now = new Date();
+  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Riyadh", hour: "numeric", hour12: false }).format(now));
+  const greet = hour < 12 ? "صباح الخير" : "مساء الخير";
+  const greg = I18N.dtf("-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+  let hijri = "";
+  try { hijri = I18N.dtf("-u-ca-islamic-umalqura-nu-latn", { timeZone: "Asia/Riyadh", day: "numeric", month: "long", year: "numeric" }).format(now); } catch (e) { hijri = ""; }
+  const qa = [
+    ['data-action="new-deal"', "ديل جديد", '<path d="M12 5v14M5 12h14"/>'],
+    ['data-action="nav" data-screen="quotes"', "عرض سعر جديد", '<path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>'],
+    ['data-action="dash-yard"', "طباعة كشف الساحة", '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>'],
+    ['data-action="nav" data-screen="report"', "تقرير المدير", '<path d="M4 20.5h16M6.5 20.5v-6M11.5 20.5V8M16.5 20.5v-9.5"/>'],
+  ].map(([attrs, label, icon], i) => '<button type="button" class="dash-qa' + (i === 0 ? " primary" : "") + '" ' + attrs + '><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icon + '</svg><span>' + esc(label) + '</span></button>').join("");
+  return '<section class="dash-hero"><div class="dash-hero-main"><p class="dash-eyebrow"><span class="dash-num">1</span>اليوم</p><h1><span>' + esc(greet) + '</span>' + ((window.I18N && I18N.lang !== "ar") ? "," : "،") + ' <span class="dash-name">محمد</span></h1>'
+    + '<p class="dash-dates"><span>' + esc(greg) + '</span>' + (hijri ? '<span class="dash-dot" aria-hidden="true">•</span><span>' + esc(hijri) + '</span>' : "") + '</p>'
+    + '<p class="dash-sub"><b class="dash-tabnum">' + dashNum(taskCount) + '</b> <span>مهام اليوم</span><span class="dash-dot" aria-hidden="true">•</span><span>' + esc(myCodeLabel()) + '</span></p></div>'
+    + '<div class="dash-qa-row">' + qa + '</div></section>';
+}
+// 2) الديلات والشاحنات
+function dashDealsCard(d) {
+  return '<section class="dash-card dash-c-deals">' + dashHead(2, "الديلات النشطة", dashGo("deals", "الديلات"))
+    + '<div class="dash-kpi-row"><div class="dash-kpi"><strong class="dash-tabnum">' + dashNum(d.activeCount) + '</strong><span>ديلات نشطة</span></div>'
+    + '<div class="dash-kpi"><strong class="dash-tabnum">' + dashNum(d.trucks) + '</strong><span>شاحنات</span></div></div>'
+    + '<div class="dash-split"><span><i class="dash-dotc c1"></i><b class="dash-tabnum">' + dashNum(d.confirmed) + '</b> <span>مؤكدة</span></span><span><i class="dash-dotc c2"></i><b class="dash-tabnum">' + dashNum(d.holds) + '</b> <span>حجز مؤقت</span></span></div>'
+    + (d.unpriced ? '<button type="button" class="dash-warn" data-action="nav" data-screen="deals"><b class="dash-tabnum">' + dashNum(d.unpriced) + '</b> <span>ديل بلا سعر — أضف السعر</span></button>' : '<p class="dash-ok">كل الديلات النشطة مسعّرة</p>')
+    + '</section>';
+}
+// 3) القيمة والتحصيل
+function dashValueCard(d) {
+  const pct = d.value > 0 ? Math.max(0, Math.min(100, Math.round(d.paidPriced / d.value * 100))) : 0;
+  return '<section class="dash-card dash-c-value">' + dashHead(3, "قيمة المبيعات والتحصيل", '<span class="dash-chip">قبل الضريبة</span>')
+    + '<div class="dash-money-main"><span>قيمة الديلات النشطة</span><strong>' + dashSar(d.value) + '</strong></div>'
+    + '<div class="dash-bar" role="img" aria-label="' + pct + '%"><i style="width:' + pct + '%"></i></div>'
+    + '<div class="dash-bar-legend"><span><b class="dash-tabnum">' + pct + '%</b> <span>نسبة التحصيل</span></span></div>'
+    + '<div class="dash-money-row"><div><span>المحصّل</span><strong>' + dashSar(d.collected) + '</strong></div><div><span>المتبقي</span><strong class="dash-accent">' + dashSar(d.remaining) + '</strong></div></div>'
+    + (d.unpriced ? '<p class="dash-note"><b class="dash-tabnum">' + dashNum(d.unpriced) + '</b> <span>ديل بلا سعر غير محسوب في القيمة</span></p>' : "")
+    + '</section>';
+}
+// 8) المحتملون
+function dashProspectsCard(d, day) {
+  const n = d.prospects.length, lim = PROSPECT_LIMIT;
+  const pct = Math.min(1, n / lim);
+  const r = 34, c = 2 * Math.PI * r;
+  const ring = '<svg class="dash-ring" viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="' + r + '" class="trk"/><circle cx="42" cy="42" r="' + r + '" class="val" stroke-dasharray="' + (c * pct).toFixed(1) + ' ' + c.toFixed(1) + '" transform="rotate(-90 42 42)"/></svg>';
+  const due = d.prospects.filter((p) => p.nextFollowUp).map((p) => ({ p: p, left: daysBetween(day, p.nextFollowUp) })).filter((x) => x.left !== null && x.left <= 3).sort((a, b) => a.left - b.left).slice(0, 3);
+  const dueHtml = due.length ? '<ul class="dash-mini-list">' + due.map((x) => '<li><button type="button" data-action="open-prospect" data-id="' + esc(x.p.id) + '"><span class="dash-ellipsis" dir="auto">' + esc(customerName(state.lists, x.p.customerId)) + '</span><em class="' + (x.left < 0 ? "bad" : x.left === 0 ? "warn" : "") + '">' + (x.left < 0 ? '<span>متأخرة</span>' : x.left === 0 ? '<span>اليوم</span>' : (x.left === 1 ? '<span>غداً</span>' : '<b class="dash-tabnum">' + x.left + '</b> <span>أيام</span>')) + '</em></button></li>').join("") + '</ul>' : '<p class="dash-muted">لا متابعات خلال 3 أيام</p>';
+  return '<section class="dash-card dash-c-prospects">' + dashHead(8, "العملاء المحتملون", dashGo("prospects", "المحتملين"))
+    + '<div class="dash-ring-wrap">' + ring + '<div class="dash-ring-label"><strong class="dash-tabnum"><bdi>' + n + '/' + lim + '</bdi></strong><span>نشطون</span></div></div>'
+    + '<p class="dash-note"><span>التوقع المرجّح</span> ' + dashSar(d.weighted) + '</p>' + dueHtml + '</section>';
+}
+// 4) مهام اليوم
+function dashTasksCard(actions) {
+  const KIND = { hold: "حجز", payment: "دفعة", reminder: "تذكير", stalled: "متوقف", confirm: "تأكيد", ct: "C.T", prospect: "متابعة" };
+  const high = actions.filter((a) => a.severity === "high").length;
+  const items = actions.map((action) => {
+    const buttons = [];
+    if (action.extend) buttons.push('<button class="btn small" type="button" data-action="extend-hold" data-id="' + esc(action.dealId) + '">تمديد</button>');
+    if (action.markPaid) buttons.push('<button class="btn small primary" type="button" data-action="mark-paid" data-id="' + esc(action.dealId) + '">تسجيل دفعة</button>');
+    const open = action.prospectId ? 'data-action="open-prospect" data-id="' + esc(action.prospectId) + '"' : 'data-action="open-deal" data-id="' + esc(action.dealId) + '"';
+    return '<li class="dash-task sev-' + esc(action.severity) + '"><button type="button" class="dash-task-main" ' + open + '><span class="dash-badges"><span class="dash-sev">' + (action.severity === "high" ? "عاجل" : "متوسط") + '</span><span class="dash-kind">' + esc(KIND[action.kind] || "") + '</span></span><b>' + esc(action.title) + '</b><small>' + esc(action.detail || "") + '</small></button>' + (buttons.length ? '<div class="dash-task-btns">' + buttons.join("") + '</div>' : "") + '</li>';
+  }).join("");
+  return '<section class="dash-card dash-c-tasks">' + dashHead(4, "مهام اليوم والتنبيهات", '<span class="dash-chip' + (high ? " hot" : "") + '"><b class="dash-tabnum">' + high + '</b> <span>عاجل</span></span>')
+    + (actions.length ? '<ul class="dash-tasks">' + items + '</ul>' : '<div class="dash-empty">لا توجد مهام عاجلة اليوم.</div>') + '</section>';
+}
+// 5) المراحل
+function dashStagesCard(d) {
+  const max = Math.max(1, ...d.stages.map((s) => s.deals));
+  const rows = d.stages.map((s) => '<li><button type="button" data-action="dash-stage" data-stage="' + esc(s.id) + '" title="' + esc(s.name) + '"><span class="dash-stage-name dash-ellipsis">' + esc(s.short) + '</span><span class="dash-stage-bar"><i style="width:' + Math.max(6, Math.round(s.deals / max * 100)) + '%"></i></span><span class="dash-stage-val"><b class="dash-tabnum">' + s.deals + '</b><small><bdi class="dash-tabnum">' + s.trucks + '</bdi> <span>ش</span></small></span></button></li>').join("");
+  return '<section class="dash-card dash-c-stages">' + dashHead(5, "الديلات حسب المرحلة", dashGo("deals", "الديلات"))
+    + (rows ? '<ul class="dash-stages">' + rows + '</ul>' + ((window.I18N && I18N.lang === "ar") ? '<p class="dash-muted dash-legend-note"><span>ش</span> = <span>شاحنات</span></p>' : '') : '<div class="dash-empty">لا توجد ديلات نشطة.</div>') + '</section>';
+}
+// 6) كاش مقابل تمويل
+function dashMixCard(d) {
+  const total = d.mix.reduce((s, m) => s + m.deals, 0);
+  const segs = d.mix.filter((m) => m.deals > 0);
+  const bar = total ? '<div class="dash-seg">' + segs.map((m) => '<i class="mix-' + esc(m.id) + '" style="width:' + (m.deals / total * 100).toFixed(2) + '%" title="' + esc(m.name) + '"></i>').join("") + '</div>' : '<div class="dash-seg empty"></div>';
+  const legend = d.mix.map((m) => '<li class="' + (m.deals ? "" : "zero") + '"><i class="dash-sw mix-' + esc(m.id) + '"></i><span class="dash-ellipsis">' + esc(m.name) + '</span><b class="dash-tabnum">' + m.deals + '</b><small class="dash-tabnum"><bdi>' + (total ? Math.round(m.deals / total * 100) : 0) + '%</bdi></small><small><bdi class="dash-tabnum">' + m.trucks + '</bdi> <span>ش</span></small></li>').join("");
+  const cash = (d.mix.find((m) => m.id === "cash") || {}).deals || 0;
+  return '<section class="dash-card dash-c-mix">' + dashHead(6, "كاش مقابل تمويل", '<span class="dash-chip"><bdi class="dash-tabnum">' + (total ? Math.round(cash / total * 100) : 0) + '%</bdi> <span>كاش</span></span>')
+    + bar + '<ul class="dash-legend">' + legend + '</ul></section>';
+}
+// 7) الستوك والساحة
+function dashStockStats() {
+  const S = window.StockUI && window.StockUI.state;
+  const V = window.StockViews;
+  if (!S || !V) return { state: "none" };
+  if (!S.data) return { state: "loading" };
+  if (S.data.empty || !Array.isArray(S.data.rows) || !S.data.rows.length) return { state: "empty" };
+  const rows = V.mergedRows();
+  const clean = (t) => String(t == null ? "" : t).trim();
+  const free = rows.filter((r) => clean(r.status) === "Available" && V.dealState(r) === "available" && !clean(r.booking) && (!clean(r.rawReservation) || clean(r.rawReservation) === "0") && !clean(r.customer) && !clean(r.salesperson));
+  const temp = rows.filter((r) => V.dealState(r) === "reserved");
+  const soon = temp.filter((r) => { const x = V.reservationInfo(r).days; return x !== null && x <= 2; });
+  const mine = rows.filter((r) => isMySalesCode(r.salesperson, state, S.data.myCode || "") && ["reserved", "done"].includes(V.dealState(r)));
+  return { state: "ok", total: rows.length, free: free.length, temp: temp.length, soon: soon.length, mine: mine.length, when: S.data.sourceModified || S.data.updatedAt || "" };
+}
+function dashStockCard() {
+  const s = dashStockStats();
+  if (s.state === "none") return "";
+  let body;
+  if (s.state === "loading") body = '<div class="dash-empty" data-dash-stock-loading>جارٍ تحميل بيانات الستوك…</div>';
+  else if (s.state === "empty") body = '<div class="dash-empty"><p>لا توجد بيانات ستوك بعد. ارفع شيت الستوك أولاً.</p><button class="btn primary" type="button" data-action="nav" data-screen="stock">فتح الستوك</button></div>';
+  else {
+    const tile = (cls, n, label) => '<div class="dash-tile ' + cls + '"><strong class="dash-tabnum">' + dashNum(n) + '</strong><span>' + esc(label) + '</span></div>';
+    body = '<div class="dash-tiles">' + tile("t-free", s.free, "متاحة (غير محجوزة)") + tile("t-temp", s.temp, "محجوزة مؤقتاً") + tile("t-soon", s.soon, "حجزها قرب ينتهي") + tile("t-mine", s.mine, "شاحناتي المحجوزة") + '</div>'
+      + '<div class="dash-stock-foot"><span class="dash-muted"><b class="dash-tabnum">' + dashNum(s.total) + '</b> <span>شاحنة في الشيت</span>' + (s.when ? ' <span class="dash-dot" aria-hidden="true">•</span> <bdi>' + esc(formatDate(s.when)) + '</bdi>' : "") + '</span>'
+      + '<span class="dash-stock-btns"><button class="btn small" type="button" data-action="nav" data-screen="stock">فتح الستوك</button><button class="btn small primary" type="button" data-action="dash-yard">طباعة كشف الساحة</button></span></div>';
+  }
+  return '<section class="dash-card dash-c-stock" id="dash-stock">' + dashHead(7, "الستوك وجاهزية الساحة", "") + body + '</section>';
+}
+// 9) آخر النشاطات
+function dashRel(iso) {
+  const t = Date.parse(iso || "");
+  if (isNaN(t)) return "";
+  const diff = (t - Date.now()) / 1000;
+  const lang = (window.I18N && I18N.lang) || "ar";
+  const rtf = new Intl.RelativeTimeFormat(lang === "ar" ? "ar-u-nu-latn" : lang, { numeric: "auto" });
+  const a = Math.abs(diff);
+  if (a < 60) return rtf.format(0, "second");
+  if (a < 3600) return rtf.format(Math.round(diff / 60), "minute");
+  if (a < 86400) return rtf.format(Math.round(diff / 3600), "hour");
+  if (a < 86400 * 30) return rtf.format(Math.round(diff / 86400), "day");
+  return formatDate(iso);
+}
+function dashActivityCard(d) {
+  const items = d.events.map((ev) => {
+    const open = ev.prospectId ? 'data-action="open-prospect" data-id="' + esc(ev.prospectId) + '"' : 'data-action="open-deal" data-id="' + esc(ev.dealId) + '"';
+    return '<li><button type="button" ' + open + '><i class="dash-tl-dot" aria-hidden="true"></i><span class="dash-tl-body"><span class="dash-tl-top"><b class="dash-ellipsis" dir="auto">' + esc(ev.name) + '</b><time class="dash-tabnum" data-i18n-skip>' + esc(dashRel(ev.at)) + '</time></span><span class="dash-tl-text">' + esc(ev.text) + '</span></span></button></li>';
+  }).join("");
+  return '<section class="dash-card dash-c-activity">' + dashHead(9, "آخر النشاطات", "") + (items ? '<ul class="dash-timeline">' + items + '</ul>' : '<div class="dash-empty">لا توجد نشاطات مسجلة بعد.</div>') + '</section>';
+}
+let dashStockPoll = null;
+function dashWatchStock() {
+  clearInterval(dashStockPoll);
+  let tries = 0;
+  dashStockPoll = setInterval(() => {
+    tries++;
+    const box = document.getElementById("dash-stock");
+    if (!box || ui.screen !== "home" || tries > 60) { clearInterval(dashStockPoll); return; }
+    if (!box.querySelector("[data-dash-stock-loading]")) { clearInterval(dashStockPoll); return; }
+    if (dashStockStats().state !== "loading") { const tmp = document.createElement("div"); tmp.innerHTML = dashStockCard(); if (tmp.firstElementChild) box.replaceWith(tmp.firstElementChild); clearInterval(dashStockPoll); }
+  }, 1000);
 }
 function actionCard(action) {
   const buttons = [];
@@ -1836,6 +2037,15 @@ function onClick(event) {
   if (action === "open-prospect") { openProspect(id); return; }
   if (action === "edit-deal") { editDeal(id); return; }
   if (action === "new-deal") { newDeal(); return; }
+  if (action === "dash-stage") { ui.stage = el.dataset.stage || ""; ui.track = ""; ui.search = ""; ui.showClosed = false; ui.screen = "deals"; ui.alertsOpen = false; render(); window.scrollTo(0, 0); return; }
+  if (action === "dash-yard") {
+    const wasStock = ui.screen === "stock";
+    ui.screen = "stock"; ui.alertsOpen = false; render();
+    if (!wasStock && window.StockUI) window.StockUI.onOpen();
+    let n = 0;
+    const t = setInterval(() => { const b = document.querySelector("[data-yard-print]"); n++; if (b) { clearInterval(t); b.click(); } else if (n > 40) clearInterval(t); }, 100);
+    return;
+  }
   if (action === "new-prospect") { newProspect(); return; }
   if (action === "close-drawer") { closeDrawer(); return; }
   if (action === "extend-hold") { extendHold(id); return; }

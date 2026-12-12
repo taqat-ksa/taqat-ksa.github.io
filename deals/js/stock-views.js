@@ -507,7 +507,13 @@
     if (!v || typeof v !== "object") return { avail: true, temp: false, soon: false };
     return { avail: !!v.avail, temp: !!v.temp, soon: !!v.soon };
   }
-  function yardSaveSelection(sel) { try { localStorage.setItem(YARD_KEY, JSON.stringify(sel)); } catch (err) { /* */ } }
+  function yardSaveSelection(sel) {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(YARD_KEY) || "null"); } catch (err) { v = null; }
+    const out = Object.assign({}, sel);
+    if (v && typeof v === "object") { if (typeof v.model === "string") out.model = v.model; if (typeof v.year === "string") out.year = v.year; }
+    try { localStorage.setItem(YARD_KEY, JSON.stringify(out)); } catch (err) { /* */ }
+  }
 
   function yardLast5(vin) { return String(vin || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-5); }
   function yardMileage(v) {
@@ -535,8 +541,100 @@
     if (clean(r.customer)) s += " · " + T.customer + ": " + clean(r.customer);
     return s;
   }
+  // ===== فلاتر الطراز وسنة الموديل + مربع لون الشاحنة في كشف الساحة =====
+  const YARD_FT = {
+    ar: { fModel: "النوع / الطراز", fYear: "الموديل / السنة", all: "الكل", sModel: "الطراز", sYear: "سنة الموديل" },
+    en: { fModel: "Type / Model", fYear: "Model Year", all: "All", sModel: "Model", sYear: "Model year" },
+    de: { fModel: "Typ / Modell", fYear: "Modelljahr", all: "Alle", sModel: "Modell", sYear: "Modelljahr" },
+  };
+  const yardFT = () => YARD_FT[yardLang()];
+  function yardModelKey(r) { const s = modelLabel(r); return s === "—" ? "" : s; }
+  function yardYearKey(r) { const m = String(clean(r.year) || "").match(/\d{4}/); return m ? m[0] : clean(r.year); }
+  function yardFilterOptions() {
+    const models = new Set(), years = new Set();
+    mergedRows().forEach((r) => { const m = yardModelKey(r); if (m) models.add(m); const y = yardYearKey(r); if (y) years.add(y); });
+    const coll = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
+    return { models: [...models].sort((a, b) => coll.compare(a, b)), years: [...years].sort((a, b) => coll.compare(b, a)) };
+  }
+  /* تُحفظ الفلاتر مع اختيار نوع الطباعة؛ وإذا لم تعد القيمة موجودة في شيت جديد ترجع «الكل» */
+  function yardFilters() {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(YARD_KEY) || "null"); } catch (err) { v = null; }
+    const o = yardFilterOptions();
+    let model = v && typeof v.model === "string" ? v.model : "";
+    let year = v && typeof v.year === "string" ? v.year : "";
+    if (model && o.models.indexOf(model) < 0) model = "";
+    if (year && o.years.indexOf(year) < 0) year = "";
+    return { model: model, year: year };
+  }
+  function yardSaveFilters(f) {
+    let v = null;
+    try { v = JSON.parse(localStorage.getItem(YARD_KEY) || "null"); } catch (err) { v = null; }
+    if (!v || typeof v !== "object") v = { avail: true, temp: false, soon: false };
+    v.model = f.model; v.year = f.year;
+    try { localStorage.setItem(YARD_KEY, JSON.stringify(v)); } catch (err) { /* */ }
+  }
+  function yardFiltersHtml() {
+    const F = yardFT(), f = yardFilters(), o = yardFilterOptions();
+    const sel = (attr, label, list, cur) => '<label class="yard-filter"><span class="yard-types-title">' + e(label) + ':</span><select data-yard-filter="' + attr + '"><option value="">' + e(F.all) + "</option>"
+      + list.map((x) => '<option value="' + e(x) + '"' + (x === cur ? " selected" : "") + ">" + e(x) + "</option>").join("") + "</select></label>";
+    return sel("model", F.fModel, o.models, f.model) + sel("year", F.fYear, o.years, f.year);
+  }
+  function yardSyncFilters(box) {
+    const f = yardFilters(), o = yardFilterOptions();
+    box.querySelectorAll("[data-yard-filter]").forEach((s) => {
+      const k = s.dataset.yardFilter, list = k === "model" ? o.models : o.years;
+      const sig = list.join("|");
+      if (s.dataset.sig !== sig) {
+        s.dataset.sig = sig;
+        s.innerHTML = '<option value="">' + e(yardFT().all) + "</option>" + list.map((x) => '<option value="' + e(x) + '">' + e(x) + "</option>").join("");
+      }
+      if (document.activeElement !== s && s.value !== f[k]) s.value = f[k];
+    });
+  }
+
+  // ألوان الشاحنات (عربي/إنجليزي) ← لون المربع. الترتيب مهم: الأدق أولاً.
+  const YARD_COLORS = [
+    { hex: "#7f1d1d", k: ["maroon", "burgundy", "wine", "عناب", "خمري", "كستنائ"] },
+    { hex: "#ffffff", k: ["white", "arctic", "cream", "ابيض", "أبيض", "بيضاء", "كريمي"], light: true },
+    { hex: "#c0c6cc", k: ["silver", "فض", "سلفر"] },
+    { hex: "#4b5563", k: ["anthracite", "graphite", "dark grey", "dark gray", "darkgrey", "darkgray", "رصاصي غامق", "رمادي غامق", "رصاصي داكن", "رمادي داكن", "فحمي"] },
+    { hex: "#6b7280", k: ["grey", "gray", "رصاص", "رماد"] },
+    { hex: "#111827", k: ["black", "obsidian", "اسود", "أسود", "سوداء"] },
+    { hex: "#1e3a8a", k: ["navy", "dark blue", "darkblue", "كحل", "ازرق غامق", "أزرق غامق", "ازرق داكن", "أزرق داكن"] },
+    { hex: "#38bdf8", k: ["sky", "light blue", "lightblue", "سماو"] },
+    { hex: "#2563eb", k: ["blue", "ازرق", "أزرق", "زرقاء"] },
+    { hex: "#dc2626", k: ["red", "crimson", "احمر", "أحمر", "حمراء", "حمرا"] },
+    { hex: "#556b2f", k: ["olive", "زيت"] },
+    { hex: "#16a34a", k: ["green", "اخضر", "أخضر", "خضراء"] },
+    { hex: "#eab308", k: ["yellow", "اصفر", "أصفر", "صفراء"] },
+    { hex: "#f97316", k: ["orange", "برتق"] },
+    { hex: "#78350f", k: ["brown", "bronze", "بني", "برونز"] },
+    { hex: "#d6c7a9", k: ["beige", "sand", "champagne", "بيج", "رمل", "شامبين", "شمبان"] },
+    { hex: "#ca8a04", k: ["gold", "ذهب"] },
+    { hex: "#06b6d4", k: ["turquoise", "cyan", "teal", "تركواز", "فيروز"] },
+    { hex: "#7c3aed", k: ["purple", "violet", "بنفسج"] },
+  ];
+  function yardColorInfo(text) {
+    const s = String(text || "").toLowerCase().replace(/[\u064B-\u0652\u0640]/g, "").replace(/إ|أ|آ/g, "ا").trim();
+    if (!s) return null;
+    const norm = (k) => k.replace(/إ|أ|آ/g, "ا");
+    for (let i = 0; i < YARD_COLORS.length; i++) { const c = YARD_COLORS[i]; if (c.k.some((k) => s.indexOf(norm(k)) >= 0)) return c; }
+    return { unknown: true };
+  }
+  function yardColorCell(text) {
+    const t = clean(text);
+    const info = yardColorInfo(t);
+    let sw;
+    if (!info) sw = '<span class="yd-sw yd-sw-empty" aria-hidden="true"></span>';
+    else if (info.unknown) sw = '<span class="yd-sw yd-sw-unknown" aria-hidden="true"></span>';
+    else sw = '<span class="yd-sw' + (info.light ? " yd-sw-light" : "") + '" style="background:' + info.hex + ' !important" aria-hidden="true"></span>';
+    return '<span class="yd-color">' + sw + "<span>" + e(t || "—") + "</span></span>";
+  }
+
   function yardBuild(sel) {
-    const rows = mergedRows();
+    const f = yardFilters();
+    const rows = mergedRows().filter((r) => (!f.model || yardModelKey(r) === f.model) && (!f.year || yardYearKey(r) === f.year));
     const out = [], seen = new Set();
     const push = (r, kind) => { const k = String(r.vin).toUpperCase(); if (seen.has(k)) return; seen.add(k); out.push({ row: r, kind: kind }); };
     if (sel.avail) rows.filter(yardIsFree).forEach((r) => push(r, "avail"));
@@ -592,6 +690,15 @@
       "#yard-print tr.yd-soon td.yd-note { font-weight: 700; }",
       "#yard-print tr.yd-group td { background: #fde7d3 !important; font-weight: 800; font-size: 11.5pt; border-top: 2px solid #333; }",
       "#yard-print .yd-foot { margin-top: 4mm; font-size: 8.5pt; color: #333; }",
+      ".yard-filter { display: inline-flex; align-items: center; gap: 5px; font-size: .88rem; padding: 3px 8px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; white-space: nowrap; }",
+      ".yard-filter .yard-types-title { font-weight: 700; }",
+      ".yard-filter select { max-width: 190px; min-height: 30px; font: inherit; padding: 2px 6px; }",
+      "#yard-print .yd-color { display: inline-flex; align-items: center; gap: 6px; }",
+      "#yard-print .yd-sw { display: inline-block; flex: none; width: 14px; height: 14px; border-radius: 3px; border: 1px solid rgba(0,0,0,.35); box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }",
+      "#yard-print .yd-sw-light { border-color: rgba(0,0,0,.6); }",
+      "#yard-print .yd-sw-unknown { background: transparent !important; border: 1px dashed rgba(0,0,0,.55); }",
+      "#yard-print .yd-sw-empty { background: transparent !important; border: 1px dashed rgba(0,0,0,.25); }",
+      "#yard-print .yd-filter-line { font-weight: 700; }",
     ].join("\n");
     document.head.appendChild(st);
   }
@@ -612,8 +719,10 @@
     const names = { avail: T.avail, temp: T.temp, soon: T.soon };
     const title = picked.length === 1 ? (picked[0] === "avail" ? T.tAvail : picked[0] === "temp" ? T.tTemp : T.tSoon) : T.tMix + " — " + picked.map((p) => names[p]).join(" + ");
     const withNote = sel.temp || sel.soon || list.some((x) => x.kind !== "avail");
-    const all = mergedRows();
+    const all = mergedRows().filter((r) => (!flt.model || yardModelKey(r) === flt.model) && (!flt.year || yardYearKey(r) === flt.year));
     const counts = { avail: all.filter(yardIsFree).length, temp: all.filter(yardIsTemp).length, soon: all.filter(yardIsSoon).length };
+    const flt = yardFilters(), F = yardFT();
+    const fltLine = (flt.model || flt.year) ? '<div class="yd-filter-line">' + [flt.model ? e(F.sModel) + ": " + e(flt.model) : "", flt.year ? e(F.sYear) + ": <bdi>" + e(flt.year) + "</bdi>" : ""].filter(Boolean).join(" · ") + "</div>" : "";
     const countText = picked.length === 1 ? String(list.length) : list.length + " (" + picked.map((p) => names[p] + ": " + counts[p]).join(" · ") + ")";
     const now = I18N.dtf("-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
     const sheet = yardSheetDate();
@@ -627,14 +736,14 @@
         body += '<tr class="yd-group"><td colspan="' + cols + '">' + e(T.loc) + ": " + e(loc) + " (" + count + ")</td></tr>";
         prevLoc = loc;
       }
-      body += '<tr class="yd-' + item.kind + '"><td class="yd-n">' + (i + 1) + '</td><td class="yd-vin">' + e(yardLast5(r.vin)) + "</td><td>" + e(clean(r.color) || "—") + "</td><td>" + e(modelLabel(r)) + (clean(r.year) ? " <small>(" + e(clean(r.year)) + ")</small>" : "") + '</td><td class="yd-km">' + e(yardMileage(r.mileage)) + "</td><td>" + e(loc) + "</td>" + (withNote ? '<td class="yd-note">' + e(yardNote(item)) + "</td>" : "") + "</tr>";
+      body += '<tr class="yd-' + item.kind + '"><td class="yd-n">' + (i + 1) + '</td><td class="yd-vin">' + e(yardLast5(r.vin)) + "</td><td>" + yardColorCell(r.color) + "</td><td>" + e(modelLabel(r)) + (clean(r.year) ? " <small>(" + e(clean(r.year)) + ")</small>" : "") + '</td><td class="yd-km">' + e(yardMileage(r.mileage)) + "</td><td>" + e(loc) + "</td>" + (withNote ? '<td class="yd-note">' + e(yardNote(item)) + "</td>" : "") + "</tr>";
     });
     let host = document.getElementById("yard-print");
     if (!host) { host = document.createElement("div"); host.id = "yard-print"; document.body.appendChild(host); }
     host.setAttribute("data-i18n-skip", "");
     host.innerHTML = '<div class="yd" dir="' + dir + '" lang="' + lang + '"><div class="yd-head"><div><div class="yd-brand">JuffaliTrucks</div><h1>' + e(title) + '</h1></div>'
       + '<div class="yd-meta"><div>' + e(T.printed) + ": <bdi>" + e(now) + "</bdi></div>" + (sheet ? "<div>" + e(T.sheet) + ": <bdi>" + e(sheet) + "</bdi></div>" : "")
-      + "<div>" + e(T.total) + ": <b>" + e(countText) + "</b></div>" + (sel.soon ? "<div>" + e(T.soonNote) + "</div>" : "") + "</div></div>"
+      + fltLine + "<div>" + e(T.total) + ": <b>" + e(countText) + "</b></div>" + (sel.soon ? "<div>" + e(T.soonNote) + "</div>" : "") + "</div></div>"
       + '<table><thead><tr><th class="yd-n">' + e(T.n) + "</th><th>" + e(T.vin) + "</th><th>" + e(T.color) + "</th><th>" + e(T.model) + "</th><th>" + e(T.km) + "</th><th>" + e(T.loc) + "</th>" + (withNote ? "<th>" + e(T.note) + "</th>" : "") + "</tr></thead><tbody>" + body + "</tbody></table>"
       + '<div class="yd-foot">' + e(T.foot) + " · " + e(myLabel()) + "</div></div>";
     const old = document.title;
@@ -655,7 +764,7 @@
     if (!head) return;
     const lang = yardLang();
     const existing = head.querySelector(".yard-tools");
-    if (existing) { if (existing.dataset.lang !== lang) { existing.remove(); } else return; }
+    if (existing) { if (existing.dataset.lang !== lang) { existing.remove(); } else { yardSyncFilters(existing); return; } }
     const T = yardT(), sel = yardSelection();
     const box = document.createElement("div");
     box.className = "yard-tools no-print";
@@ -663,6 +772,7 @@
     box.setAttribute("data-i18n-skip", "");
     const cb = (k, label) => '<label><input type="checkbox" data-yard-type="' + k + '"' + (sel[k] ? " checked" : "") + "> " + e(label) + "</label>";
     box.innerHTML = '<div class="yard-types" role="group"><span class="yard-types-title">' + e(T.type) + ":</span>" + cb("avail", T.avail) + cb("temp", T.temp) + cb("soon", T.soon) + "</div>"
+      + yardFiltersHtml()
       + '<button type="button" class="btn primary yard-print-btn" data-yard-print>' + e(T.btn) + "</button>";
     head.appendChild(box);
   }
@@ -671,6 +781,12 @@
   });
   document.addEventListener("change", (event) => {
     const t = event.target;
+    if (t && t.matches && t.matches("[data-yard-filter]")) {
+      const f = yardFilters();
+      f[t.dataset.yardFilter] = t.value;
+      yardSaveFilters(f);
+      return;
+    }
     if (t && t.matches && t.matches("[data-yard-type]")) {
       const sel = yardSelection();
       sel[t.dataset.yardType] = t.checked;
