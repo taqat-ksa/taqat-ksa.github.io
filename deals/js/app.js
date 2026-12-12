@@ -2029,7 +2029,7 @@ function qrPanelHtml() {
   let inner = "";
   if (q.status === "ready") {
     const svg = typeof QR !== "undefined" ? QR.svg(qrApproveUrl(q.qrId), { scale: 4, border: 3 }) : "";
-    inner = '<button type="button" class="qr-frame qr-tap" id="qr-frame" data-action="qr-share" aria-label="مشاركة رابط الدخول">' + svg + "</button>" +
+    inner = '<button type="button" class="qr-frame qr-tap" id="qr-frame" data-action="qr-share" aria-label="إرسال رابط التأكيد لجهازي الآخر">' + svg + "</button>" +
       '<p class="qr-timer"><span class="qr-timer-label">ينتهي خلال</span> <bdi dir="ltr" id="qr-countdown">' + qrLeftText(q) + "</bdi></p>";
   } else if (q.status === "loading" || q.status === "idle") {
     inner = '<div class="qr-frame qr-placeholder"><span class="muted">جارٍ تجهيز الباركود…</span></div>';
@@ -2045,8 +2045,8 @@ function qrPanelHtml() {
   return '<aside class="qr-panel" id="qr-panel" aria-label="تسجيل الدخول بالباركود">' +
     '<h2 class="login-sub qr-title">تسجيل الدخول بالباركود</h2>' + inner +
     '<p class="muted qr-hint">امسح الباركود بكاميرا جوالك المسجّل دخول فيه</p>' +
-    (q.status === "ready" ? '<div class="qr-share-row"><button class="btn qr-share-btn" type="button" data-action="qr-share-btn">مشاركة رابط الدخول</button></div>' +
-      '<p class="muted qr-mobile-hint">على الموبايل: اضغط على الباركود لمشاركة رابط الدخول أو نسخه لجهازك المسجّل</p>' : "") +
+    (q.status === "ready" ? '<div class="qr-share-row"><button class="btn qr-share-btn" type="button" data-action="qr-share-btn">إرسال رابط التأكيد لجهازي الآخر</button></div>' +
+      '<p class="muted qr-mobile-hint">على الموبايل: اضغط على الباركود لإرسال رابط التأكيد لجهازي الآخر أو نسخه لجهازك المسجّل</p>' : "") +
   "</aside>";
 }
 function qrPanelVisible() {
