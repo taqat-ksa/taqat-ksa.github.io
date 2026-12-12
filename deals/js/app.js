@@ -1784,12 +1784,18 @@ async function resetSeed() {
   toast("عادت بيانات البداية");
 }
 
+window.addEventListener("i18n:change", () => { const f = document.querySelector(".login-credit"); if (f) f.innerHTML = loginCreditHtml(); });
+function loginCreditHtml() {
+  const lang = window.I18N && I18N.lang ? I18N.lang : "ar";
+  if (lang === "en") return '<span dir="ltr" lang="en">Designed &amp; built completely by Mohammad Alsmadi</span>';
+  if (lang === "de") return '<span dir="ltr" lang="de">Vollständig entworfen und entwickelt von Mohammad Alsmadi</span>';
+  return '<span dir="rtl" lang="ar">تم التصميم والتطوير بالكامل بواسطة <bdi dir="ltr">Mohammad Alsmadi</bdi></span>';
+}
 function loginShell(inner, extraClass) {
   return '<div class="login login-screen' + (extraClass ? " " + extraClass : "") + '" id="login-screen">' +
     '<div class="login-topbar">' + I18N.switcher() + "</div>" +
     '<main class="login-stage">' + inner + "</main>" +
-    '<footer class="login-credit" data-i18n-skip><span dir="ltr" lang="en">Designed &amp; built completely by Mohammad Alsmadi</span>' +
-    '<span dir="rtl" lang="ar">تم التصميم والتطوير بالكامل بواسطة <bdi dir="ltr">Mohammad Alsmadi</bdi></span></footer>' +
+    '<footer class="login-credit" data-i18n-skip>' + loginCreditHtml() + '</footer>' +
   "</div>";
 }
 function loginBrandHtml() {
