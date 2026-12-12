@@ -1,10 +1,10 @@
 /* Service worker: يخزّن ملفات التطبيق (HTML/CSS/JS/خطوط/vendor/صور) لفتح سريع وبدون إنترنت.
    index.html: الشبكة أولاً ثم النسخة المخزنة (حتى تصل التحديثات). طلبات دالة Netlify (/api/...) لا تُخزّن أبداً. */
-const VERSION = "2026-12-12-yard-5";
+const VERSION = "2026-12-12-bundle-8";
 const CACHE = "jt-deals-" + VERSION;
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/styles.css",
-  "./js/i18n-dict.js", "./js/i18n.js", "./js/config.js", "./js/data.js", "./js/domain.js", "./js/exports.js", "./js/stock-parse.js", "./js/stock.js", "./js/stock-views.js", "./js/truck-specs-data.js", "./js/quotes.js", "./js/app.js",
+  "./js/i18n-dict.js", "./js/i18n.js", "./js/config.js", "./js/data.js", "./js/domain.js", "./js/exports.js", "./js/stock-parse.js", "./js/stock.js", "./js/stock-views.js", "./js/truck-specs-data.js", "./js/quotes.js", "./js/qr.js", "./js/app.js",
   "./vendor/exceljs.min.js", "./vendor/msal-browser.min.js",
   "./fonts/ibm-plex-sans-arabic-arabic-400-normal.woff2", "./fonts/ibm-plex-sans-arabic-arabic-500-normal.woff2", "./fonts/ibm-plex-sans-arabic-arabic-600-normal.woff2", "./fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2",
   "./fonts/ibm-plex-sans-arabic-latin-400-normal.woff2", "./fonts/ibm-plex-sans-arabic-latin-500-normal.woff2", "./fonts/ibm-plex-sans-arabic-latin-600-normal.woff2", "./fonts/ibm-plex-sans-arabic-latin-700-normal.woff2",

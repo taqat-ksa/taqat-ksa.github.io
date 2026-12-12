@@ -732,21 +732,156 @@
   function opt(v, label, sel) { return `<option value="${e(v)}"${String(v) === String(sel) ? " selected" : ""}>${e(label)}</option>`; }
   const TYPE_LABELS = { "rajhi": "الراجحي بدون إضافة", "rajhi-addon": "الراجحي مع إضافة", "direct": "عرض مباشر للزبون" };
 
+  // ===== قائمة العروض المحفوظة: عدد الشاحنات + الطراز + الموديل (أنماط ونصوص داخلية) =====
+  const QL_T = {
+    ar: { count: "عدد الشاحنات", type: "الطراز", year: "الموديل", one: "شاحنة واحدة", two: "شاحنتان", few: "شاحنات", many: "شاحنة", trailer: "مقطورة", sep: "، ", none: "—", docs: "مستندات" },
+    en: { count: "Trucks", type: "Type / model", year: "Model year", one: "1 truck", many: "trucks", trailer: "trailer", sep: ", ", none: "—", docs: "documents" },
+    de: { count: "Lkw", type: "Typ / Modell", year: "Modelljahr", one: "1 Lkw", many: "Lkw", trailer: "Anhänger", sep: ", ", none: "—", docs: "Dokumente" },
+  };
+  const QL_CSS = '<style id="ql-meta-css">'
+    + '.ql-meta{display:flex;flex-wrap:wrap;gap:4px 5px;margin-top:6px;max-width:100%;font-weight:400}'
+    + '.ql-chip{display:inline-flex;align-items:baseline;gap:4px;max-width:none;padding:2px 8px;border-radius:999px;border:1px solid var(--line,rgba(152,143,134,.38));background:rgba(255,255,255,.04);font-size:.76rem;line-height:1.45;white-space:nowrap;color:inherit}'
+    + '.ql-chip small{color:var(--muted,#9ca3af);font-size:.72rem}'
+    + '.ql-chip b{font-weight:700}'
+    + '.ql-chip.ql-count{border-color:rgba(238,114,3,.6);background:rgba(238,114,3,.14)}'
+    + '.ql-chip.ql-count b{color:#ffb866}'
+    + '.ql-chip.ql-empty b{color:var(--muted,#9ca3af);font-weight:400}'
+    + '.q-list td.ql-main{min-width:230px}'
+    + '@media (max-width:700px){.ql-meta{flex-direction:column;align-items:flex-start;max-width:250px}.ql-chip{max-width:250px;white-space:normal}.ql-chip b{overflow-wrap:break-word;word-break:normal}}'
+    + '</style>';
+  const qlStr = (v) => String(v == null ? "" : v).replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/\s+/g, " ").trim();
+  function qlUniq(arr) { const seen = new Set(), out = []; arr.forEach((x) => { const k = String(x).toLowerCase(); if (x && !seen.has(k)) { seen.add(k); out.push(x); } }); return out; }
+  function qlVins(d) { return [...new Set((Array.isArray(d.vins) ? d.vins : []).map((v) => qlStr(v && v.vin).toUpperCase()).filter(Boolean))]; }
+  function qlLines(d) { return Array.isArray(d.lines) ? d.lines.filter((l) => l && typeof l === "object") : []; }
+  function qlLineQty(l) { const n = num(l.qty); if (n !== null) return n > 0 ? n : 0; return 1; } // كمية فارغة = وحدة واحدة (الافتراضي)
+  function qlDocCount(d) {
+    const ls = qlLines(d);
+    const sum = ls.reduce((s, l) => s + qlLineQty(l), 0);
+    if (sum > 0) return sum;
+    const vc = qlVins(d).length;
+    if (vc) return vc;
+    return ls.length ? 0 : 1;
+  }
+  function qlDocSig(d) {
+    return [qlStr(d.type), qlLines(d).map((l) => [qlStr(l.model), qlStr(l.year), qlLineQty(l), qlStr(l.price), qlStr(l.descAuto ? "" : l.desc)].join("|")).join(";")].join("#");
+  }
+  // مستندات العرض: إذا تكرر نفس المستند (نفس الهياكل، أو نفس البنود تماماً) يُحسب مرة واحدة
+  function qlDocs(q) {
+    const docs = (Array.isArray(q && q.docs) ? q.docs : []).filter((d) => d && typeof d === "object");
+    const kept = [];
+    docs.forEach((d) => {
+      const vs = qlVins(d), sk = qlDocSig(d);
+      const dup = kept.some((k) => {
+        if (k.sk === sk) return true;
+        if (!vs.length || !k.vs.length) return false;
+        const small = vs.length <= k.vs.length ? vs : k.vs, big = new Set(vs.length <= k.vs.length ? k.vs : vs);
+        return small.every((v) => big.has(v));
+      });
+      if (!dup) kept.push({ d: d, vs: vs, sk: sk });
+    });
+    return kept.length ? kept.map((k) => k.d) : docs.slice(0, 1);
+  }
+  const QL_FAM = [
+    [/actros|أاكتروس|أكتروس|اكتروس/i, "Actros"], [/arocs|أروكس|اروكس/i, "Arocs"], [/axor|أكسور|اكسور/i, "Axor"], [/atego|أتيجو|اتيجو/i, "Atego"],
+  ];
+  const QL_TRAILER = /مقطور|trailer|auflieger|sattelanh/i;
+  function qlFromText(text) {
+    const t = qlStr(text);
+    if (!t) return "";
+    if (QL_TRAILER.test(t)) {
+      const short = t.replace(/\s*مستعملة?\s*/g, " ").replace(/\s+/g, " ").trim();
+      return short.length > 42 ? short.slice(0, 40).trim() + "…" : short;
+    }
+    const fam = (QL_FAM.find((f) => f[0].test(t)) || [])[1];
+    if (!fam) return "";
+    const gen = (t.match(/\bMP\s?([345])\b/i) || [])[1];
+    const series = (t.match(/\b([1-4]\d{3})\b/) || [])[1];
+    const cfg = (t.match(/\b\d{4}\s+(LS|L|K|S)\b/) || [])[1];
+    return [fam, gen ? "MP" + gen : "", series || "", cfg || ""].filter(Boolean).join(" ");
+  }
+  function qlPresetName(d) {
+    const m = MODELS.find((x) => x.k === d.specPreset);
+    return m && m.k !== "custom" ? qlStr(m.name).replace(/\s*\([^)]*\)\s*/g, " ").trim() : "";
+  }
+  function qlSpecVal(d, labels) {
+    const rows = Array.isArray(d.specRows) ? d.specRows : [];
+    const hit = rows.find((r) => r && labels.indexOf(qlStr(r.l).replace(/[:：]/g, "")) >= 0 && qlStr(r.v));
+    return hit ? qlStr(hit.v) : "";
+  }
+  function qlDocModels(d) {
+    const out = [];
+    const ls = qlLines(d);
+    ls.forEach((l) => {
+      let m = qlStr(l.model).replace(/\s*\((?:قلاب|tipper|Kipper)\)\s*/gi, " ").trim();
+      const desc = qlStr(l.descAuto ? "" : l.desc);
+      if (!m) m = qlFromText(desc);
+      if (!m && !QL_TRAILER.test(desc)) m = qlPresetName(d) || qlFromText(qlSpecVal(d, ["طرازها", "نوع المركبة", "Type"]));
+      if (m) out.push(m);
+    });
+    if (!ls.length) { const m = qlPresetName(d); if (m) out.push(m); }
+    return out;
+  }
+  function qlYearsIn(text) { return (qlStr(text).match(/\b(19[89]\d|20[0-4]\d)\b/g) || []); }
+  function qlDocYears(d) {
+    const out = [];
+    qlLines(d).forEach((l) => { const y = qlYearsIn(l.year); if (y.length) out.push(...y); else if (qlStr(l.year)) out.push(qlStr(l.year)); });
+    if (!out.length) (Array.isArray(d.vins) ? d.vins : []).forEach((v) => { if (v && qlStr(v.vin)) out.push(...qlYearsIn(v.year)); });
+    if (!out.length) out.push(...qlYearsIn(qlSpecVal(d, ["الموديل", "سنة الصنع", "Model", "Model year"])));
+    return out;
+  }
+  function qlCountText(n, L) {
+    const T = QL_T[L];
+    if (L === "ar") {
+      if (n === 1) return T.one;
+      if (n === 2) return T.two;
+      const r = n % 100;
+      return n + " " + (r >= 3 && r <= 10 ? T.few : T.many);
+    }
+    return n === 1 ? T.one : n + " " + T.many;
+  }
+  function qlModelsText(models, L) {
+    const u = qlUniq(models);
+    if (!u.length) return "";
+    if (u.length <= 2) return u.join(QL_T[L].sep);
+    return u[0] + " +" + (u.length - 1);
+  }
+  function qlYearsText(years, L) {
+    const u = qlUniq(years).sort();
+    if (!u.length) return "";
+    if (u.length === 1) return u[0];
+    if (u.length === 2) return u.join(QL_T[L].sep);
+    return /^\d{4}$/.test(u[0]) && /^\d{4}$/.test(u[u.length - 1]) ? u[0] + "–" + u[u.length - 1] : u.slice(0, 2).join(QL_T[L].sep) + " +" + (u.length - 2);
+  }
+  function qlSummary(q, L) {
+    const docs = qlDocs(q);
+    const count = docs.reduce((s, d) => s + qlDocCount(d), 0);
+    const models = [], years = [];
+    docs.forEach((d) => { models.push(...qlDocModels(d)); years.push(...qlDocYears(d)); });
+    return { count: count, countText: count > 0 ? qlCountText(count, L) : QL_T[L].none, models: qlModelsText(models, L), years: qlYearsText(years, L) };
+  }
+  function qlMetaHtml(q) {
+    const L = uiLang(), T = QL_T[L];
+    let s;
+    try { s = qlSummary(q, L); } catch (x) { s = { count: 0, countText: T.none, models: "", years: "" }; }
+    const chip = (cls, label, val, attr) => '<span class="ql-chip ' + cls + (val ? "" : " ql-empty") + '" ' + attr + '="' + e(val) + '"><small>' + e(label) + ':</small><b title="' + e(val || T.none) + '">' + e(val || T.none) + "</b></span>";
+    return '<div class="ql-meta" data-i18n-skip="1" dir="' + (L === "ar" ? "rtl" : "ltr") + '">' + chip("ql-count", T.count, s.count > 0 ? s.countText : "", "data-ql-count") + chip("ql-type", T.type, s.models, "data-ql-type") + chip("ql-year", T.year, s.years, "data-ql-year") + "</div>";
+  }
+
   function listHtml() {
     const qs = quotes().slice().sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)));
     const rows = qs.map((q) => {
       const d0 = q.docs[0] || {};
       return `<tr>
-        <td><b>${e((q.docs || []).map((d) => d.number).filter(Boolean).join(" + ") || "—")}</b></td>
+        <td class="ql-main"><b>${e((q.docs || []).map((d) => d.number).filter(Boolean).join(" + ") || "—")}</b>${qlMetaHtml(q)}</td>
         <td>${e(d0.customer || "—")}</td>
-        <td>${e([...new Set((q.docs || []).map((d) => TYPE_LABELS[d.type]))].join(" + "))}${(q.docs || []).length > 1 ? ` <span class="pill">${q.docs.length} مستندات</span>` : ""}</td>
+        <td>${e([...new Set((q.docs || []).map((d) => TYPE_LABELS[d.type]))].join(" + "))}${(q.docs || []).length > 1 ? ` <span class="pill" data-i18n-skip="1">${q.docs.length} ${e(QL_T[uiLang()].docs)}</span>` : ""}</td>
         <td>${q.lang === "en" ? "English" : "عربي"}</td>
         <td class="num">${e(dmy(d0.date))}</td>
         <td class="num">${e(fmt(quoteTotal(q)))}</td>
         <td class="q-actions"><button class="btn" type="button" data-qa="open" data-id="${e(q.id)}">تعديل</button><button class="btn" type="button" data-qa="dup" data-id="${e(q.id)}">نسخة</button><button class="btn" type="button" data-qa="pdf-saved" data-id="${e(q.id)}">PDF</button><button class="btn danger" type="button" data-qa="del" data-id="${e(q.id)}">حذف</button></td>
       </tr>`;
     }).join("");
-    return `<div class="page-head"><div><h1>عروض الأسعار</h1><p>إنشاء عرض سعر PDF بترويسة الجفالي — يعمل داخل المتصفح بالكامل. السجل يُحفظ ويتزامن مع بقية بيانات الموقع.</p></div>
+    return `${QL_CSS}<div class="page-head"><div><h1>عروض الأسعار</h1><p>إنشاء عرض سعر PDF بترويسة الجفالي — يعمل داخل المتصفح بالكامل. السجل يُحفظ ويتزامن مع بقية بيانات الموقع.</p></div>
       <div class="inline"><button class="btn primary" type="button" data-qa="new">عرض سعر جديد</button><button class="btn" type="button" data-qa="settings">إعدادات العروض (التوقيعات)</button></div></div>
       ${Q.settingsOpen ? settingsPanel() : ""}
       <div class="table-wrap"><table class="q-list"><thead><tr><th>رقم العرض</th><th>العميل</th><th>النوع</th><th>اللغة</th><th>التاريخ</th><th>الإجمالي شامل الضريبة</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="7" class="empty">لا توجد عروض محفوظة بعد.</td></tr>`}</tbody></table></div>`;

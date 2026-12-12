@@ -38,6 +38,12 @@ const ui = {
   resetToken: "",
   resetDone: false,
   forgotSent: false,
+  totp: null,
+  totpTimer: 0,
+  twofa: null,
+  qrLogin: null,
+  qrApprove: null,
+  qrApproveId: "",
 };
 
 let state = null;
@@ -332,10 +338,51 @@ function updateSyncPill() {
   el.className = "sync " + (ui.sync === "synced" ? "ok" : (ui.sync === "conflict" || ui.sync === "auth" ? "bad" : "warn"));
   el.innerHTML = "<i></i><span>" + esc(labels[ui.sync] || "على الجهاز") + "</span>";
 }
+/* ===== GB-14: read state of notifications (persisted) =====
+   Each alert has a stable id (buildActions: "<dealId>:hold", "<prospectId>:follow", ...). Severity is part of the key,
+   so an alert that escalates on the same id (medium -> high) counts as new again.
+   alertsRead : key -> read timestamp.  alertsCleared : key -> 1 for read alerts hidden from the list by "clear read". */
+const READ_ALERTS_KEY = "juffali.readNotifications.v1";
+const READ_ALERTS_MAX = 300;
+let alertsRead = {};
+let alertsCleared = {};
+(function loadReadAlerts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(READ_ALERTS_KEY) || "null");
+    if (raw && typeof raw === "object") {
+      if (raw.read && typeof raw.read === "object") alertsRead = raw.read;
+      if (raw.cleared && typeof raw.cleared === "object") alertsCleared = raw.cleared;
+    }
+  } catch (error) { alertsRead = {}; alertsCleared = {}; }
+})();
+function saveReadAlerts() {
+  const keys = Object.keys(alertsRead);
+  if (keys.length > READ_ALERTS_MAX) {
+    keys.sort((a, b) => (alertsRead[a] || 0) - (alertsRead[b] || 0));
+    keys.slice(0, keys.length - READ_ALERTS_MAX).forEach((k) => { delete alertsRead[k]; delete alertsCleared[k]; });
+  }
+  Object.keys(alertsCleared).forEach((k) => { if (!alertsRead[k]) delete alertsCleared[k]; });
+  try { localStorage.setItem(READ_ALERTS_KEY, JSON.stringify({ read: alertsRead, cleared: alertsCleared })); } catch (error) { /* storage blocked */ }
+}
+function alertReadKey(action) { return String(action.id || "") + "|" + String(action.severity || ""); }
+function isAlertRead(action) { return !!alertsRead[alertReadKey(action)]; }
+function unreadAlertCount() {
+  if (!state) return 0;
+  return buildActions(state, todayISO()).filter((action) => !isAlertRead(action)).length;
+}
+/* Mark every alert currently in the list as read. Returns true when something changed. */
+function markDisplayedAlertsRead() {
+  if (!state) return false;
+  const now = Date.now();
+  let changed = false;
+  buildActions(state, todayISO()).forEach((action) => { const k = alertReadKey(action); if (!alertsRead[k]) { alertsRead[k] = now; changed = true; } });
+  if (changed) saveReadAlerts();
+  return changed;
+}
 function updateBell() {
   const count = document.getElementById("bell-count");
   if (!count || !state) return;
-  const n = buildActions(state, todayISO()).length;
+  const n = unreadAlertCount();
   count.hidden = n === 0;
   count.textContent = n > 9 ? "9+" : String(n);
 }
@@ -1087,18 +1134,22 @@ function reportHeadHtml(rl) {
 function reportHtml() {
   const rl = reportLang();
   const paper = reportHtmlRaw(rl);
-  return reportHeadHtml(rl) + (rl === "en" ? rptTr(paper, "en") : paper);
+  return reportHeadHtml(rl) + rptControlsHtml() + (rl === "en" ? rptTr(paper, "en") : paper);
 }
 function reportHtmlRaw(rl) {
-  const model = reportModel(state, todayISO());
+  const L = (ar, en) => (rl === "ar" ? ar : en);
+  const sc = rptScope(state);
+  const opt = rptOpts();
+  const S = opt.sections;
+  const model = reportModel(sc.state, todayISO());
   const k = model.kpis;
   const lists = state.lists;
   const orderOf = (id) => ((stageById(lists, id) || {}).order) || 0;
   const invoiceOrder = orderOf("st-invoice") || 90;
   const deliverOrder = orderOf("st-deliver") || 140;
-  const open = state.deals.filter((deal) => !isClosed(deal, lists));
+  const open = sc.deals.filter((deal) => !isClosed(deal, lists));
   const invoiced = open.filter((deal) => { const o = orderOf(deal.stageId); return o >= invoiceOrder && o < deliverOrder; });
-  const delivered = state.deals.filter((deal) => { const o = orderOf(deal.stageId); return o >= deliverOrder; });
+  const delivered = sc.deals.filter((deal) => { const o = orderOf(deal.stageId); return o >= deliverOrder; });
   const sumPrice = (arr) => arr.reduce((sum, deal) => sum + (dealPriceBefore(deal) || 0), 0);
   const pipeline = Math.round(k.weighted) + (k.confirmedBalance || 0);
   const kpis = [
@@ -1107,52 +1158,66 @@ function reportHtmlRaw(rl) {
     ["عملاء محتملون", String(k.prospectCount), "من " + PROSPECT_LIMIT],
     ["قيد الفوترة", String(invoiced.length), money(sumPrice(invoiced))],
     ["تم التسليم", String(delivered.length), money(sumPrice(delivered))],
-  ].map(([label, value, sub]) => `<article class="kpi"><span>${esc(label)}</span><strong>${esc(value)}</strong><em>${esc(sub)}</em></article>`).join("");
+  ].map(([label, value, sub]) => '<article class="kpi"><span>' + esc(label) + "</span><strong>" + esc(value) + "</strong><em>" + esc(sub) + "</em></article>").join("");
 
-  const dealRows = model.allDealRows.map((row) => `<tr>
-      <td>${esc(row.customer)}</td><td>${esc(row.track)}</td>
-      <td>${stageBadgeHtml(row.deal)}</td>
-      ${vatCellsHtml(row.deal)}<td class="num">${esc(money(row.paid))}</td><td class="num">${esc(money(row.balance))}</td>
-      <td>${esc(formatDate(row.expectedInvoice))}</td><td class="waiting">${esc(row.waiting)}</td><td class="num">${esc(String(row.days))}</td></tr>`).join("") || `<tr><td colspan="11">لا ديلات.</td></tr>`;
-  const prospectRows = model.prospects.map((row) => `<tr><td>${esc(row.customer)}</td><td class="num">${esc(String(row.probability))}%</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td><td>${esc(row.closeMonth ? monthLabel(row.closeMonth) : "—")}</td><td>${esc(formatDate(row.followUp))}</td></tr>`).join("") || `<tr><td colspan="6">لا محتملون نشطون.</td></tr>`;
+  /* deals tables: the visible columns follow the toggles; every row carries a screen-only exclude button */
+  let visCols = RPT_COLS.filter((c) => opt.cols[c.k]);
+  if (!visCols.length) visCols = [RPT_COLS[0]];
+  const numCols = { price: 1, vat: 1, total: 1, paid: 1, balance: 1, invoice: 1, days: 1 };
+  const moneyTd = (v) => '<td class="num">' + esc(v === null || v === undefined ? "—" : money(v)) + "</td>";
+  const dealCell = (row, key) => {
+    const b = vatBreakdown(row.deal);
+    switch (key) {
+      case "customer": return '<td class="rt-cust">' + esc(row.customer) + "</td>";
+      case "track": return "<td>" + esc(row.track) + "</td>";
+      case "stage": return "<td>" + stageBadgeHtml(row.deal) + "</td>";
+      case "price": return moneyTd(b.before);
+      case "vat": return moneyTd(b.vat);
+      case "total": return moneyTd(b.total);
+      case "paid": return moneyTd(row.paid);
+      case "balance": return moneyTd(row.balance);
+      case "invoice": return '<td class="num">' + esc(formatDate(row.expectedInvoice)) + "</td>";
+      case "waiting": return '<td class="waiting">' + esc(row.waiting) + "</td>";
+      case "days": return '<td class="num">' + esc(String(row.days)) + "</td>";
+      default: return "<td></td>";
+    }
+  };
+  const xTd = (kind, id) => '<td class="no-print rpt-x"><button type="button" class="rpt-xbtn" data-rpt-act="exclude" data-kind="' + kind + '" data-id="' + esc(id) + '" title="' + esc(rptT("hideRow", rl)) + '" aria-label="' + esc(rptT("hideRow", rl)) + '">×</button></td>';
+  const dealsTable = (rows, emptyAr, emptyEn) => {
+    const head = '<th class="no-print rpt-x"></th>' + visCols.map((c) => '<th class="' + (numCols[c.k] ? "num" : "") + '">' + esc(c[rl]) + "</th>").join("");
+    const body = rows.map((row) => "<tr>" + xTd("deal", row.deal.id) + visCols.map((c) => dealCell(row, c.k)).join("") + "</tr>").join("") ||
+      '<tr><td colspan="' + (visCols.length + 1) + '">' + esc(L(emptyAr, emptyEn)) + "</td></tr>";
+    return '<div class="table-wrap report-table-wrap"><table class="rt rt-deals"><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table></div>";
+  };
+  const activeRows = model.allDealRows.filter((row) => !sc.isCompleted(row.deal));
+  const doneRows = model.allDealRows.filter((row) => sc.isCompleted(row.deal));
 
-  const stageRows = model.stageSummary.map((row) => `<tr><td><span class="stage-badge"><span class="sb-label">${esc(row.label)}</span></span></td><td class="num">${row.count}</td><td class="num">${row.trucks}</td>${(() => { const v = vatTotals(state.deals.filter((d) => d.stageId === row.stageId)); return `<td class="num">${esc(money(v.before))}</td><td class="num">${esc(money(v.vat))}</td><td class="num">${esc(money(v.total))}</td>`; })()}<td class="num">${esc(money(row.balance))}</td></tr>`).join("") || `<tr><td colspan="7">لا بيانات.</td></tr>`;
-  const monthRows = model.forecastMonths.map((row) => `<tr><td>${esc(row.label)}</td><td class="num">${row.count}</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td></tr>`).join("") || `<tr><td colspan="4">لا محتملون.</td></tr>`;
-  const probRows = model.forecastProbabilities.map((row) => `<tr><td class="num">${esc(String(row.probability))}%</td><td class="num">${row.count}</td><td class="num">${esc(money(row.value))}</td><td class="num">${esc(money(row.weighted))}</td></tr>`).join("") || `<tr><td colspan="4">لا محتملون.</td></tr>`;
+  const activeP = activeProspects(sc.prospects);
+  const prospectRows = model.prospects.map((row, i) => "<tr>" + xTd("prospect", activeP[i] ? activeP[i].id : "") + "<td class=\"rt-cust\">" + esc(row.customer) + "</td><td class=\"num\">" + esc(String(row.probability)) + "%</td><td class=\"num\">" + esc(money(row.value)) + "</td><td class=\"num\">" + esc(money(row.weighted)) + "</td><td class=\"num\">" + esc(row.closeMonth ? monthLabel(row.closeMonth) : "—") + "</td><td class=\"num\">" + esc(formatDate(row.followUp)) + "</td></tr>").join("") || '<tr><td colspan="7">' + esc(L("لا محتملون نشطون.", "No active prospects.")) + "</td></tr>";
 
-  return `
-    <article class="paper report" id="report-paper" dir="${rl === "ar" ? "rtl" : "ltr"}" lang="${rl}" data-i18n-skip>
-      <header class="report-head">
-        <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
-        <div class="report-meta">
-          <h1>تقرير المدير — متابعة الديلات والتوقع</h1>
-          <p>البائع: <strong>${esc(myCodeLabel())}</strong> · جدة · التاريخ: ${esc(formatDate(model.day))}</p>
-        </div>
-      </header>
-      <div class="report-accent"></div>
-      <section class="kpis report-kpis">${kpis}</section>
+  const stageRows = model.stageSummary.map((row) => { const v = vatTotals(sc.deals.filter((d) => d.stageId === row.stageId)); return '<tr><td><span class="stage-badge"><span class="sb-label">' + esc(row.label) + '</span></span></td><td class="num">' + row.count + '</td><td class="num">' + row.trucks + '</td><td class="num">' + esc(money(v.before)) + '</td><td class="num">' + esc(money(v.vat)) + '</td><td class="num">' + esc(money(v.total)) + '</td><td class="num">' + esc(money(row.balance)) + "</td></tr>"; }).join("") || '<tr><td colspan="7">' + esc(L("لا بيانات.", "No data.")) + "</td></tr>";
+  const monthRows = model.forecastMonths.map((row) => "<tr><td>" + esc(row.label) + '</td><td class="num">' + row.count + '</td><td class="num">' + esc(money(row.value)) + '</td><td class="num">' + esc(money(row.weighted)) + "</td></tr>").join("") || '<tr><td colspan="4">' + esc(L("لا محتملون.", "No prospects.")) + "</td></tr>";
+  const probRows = model.forecastProbabilities.map((row) => '<tr><td class="num">' + esc(String(row.probability)) + '%</td><td class="num">' + row.count + '</td><td class="num">' + esc(money(row.value)) + '</td><td class="num">' + esc(money(row.weighted)) + "</td></tr>").join("") || '<tr><td colspan="4">' + esc(L("لا محتملون.", "No prospects.")) + "</td></tr>";
+  const wrapT = (head, rows) => '<div class="table-wrap report-table-wrap"><table class="rt"><thead><tr>' + head + "</tr></thead><tbody>" + rows + "</tbody></table></div>";
+  const th = (arr) => arr.map((h) => "<th>" + esc(h) + "</th>").join("");
+  const period = rptPeriodText(rl);
+  const any = S.kpis || S.summary || S.active || S.completed || S.prospects || S.forecast;
 
-      <h2>الديلات حسب المرحلة</h2>
-      <div class="table-wrap"><table class="rt"><thead><tr><th>المرحلة</th><th>عدد الديلات</th><th>الشاحنات</th><th>السعر قبل الضريبة</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة</th><th>المتبقي (ر.س)</th></tr></thead><tbody>${stageRows}</tbody></table></div>
+  const parts = [];
+  if (S.kpis) parts.push('<section class="kpis report-kpis">' + kpis + "</section>");
+  if (S.summary) parts.push("<h2>الديلات حسب المرحلة</h2>" + wrapT("<th>المرحلة</th><th>عدد الديلات</th><th>الشاحنات</th><th>السعر قبل الضريبة</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة</th><th>المتبقي (ر.س)</th>", stageRows));
+  if (S.active) parts.push("<h2>" + esc(L("الديلات النشطة", "Active Deals")) + " (" + activeRows.length + ")</h2>" + dealsTable(activeRows, "لا ديلات نشطة.", "No active deals."));
+  if (S.completed) parts.push("<h2>" + esc(L("الديلات المنتهية أو المسلّمة", "Completed / Delivered Deals")) + " (" + doneRows.length + ")</h2>" + dealsTable(doneRows, "لا ديلات منتهية أو مسلّمة.", "No completed or delivered deals."));
+  if (S.prospects) parts.push("<h2>العملاء المحتملون</h2>" + wrapT("<th class=\"no-print rpt-x\"></th><th>العميل</th><th>الاحتمال</th><th>القيمة</th><th>المرجحة</th><th>الإغلاق</th><th>المتابعة</th>", prospectRows));
+  if (S.forecast) parts.push('<div class="report-two"><div><h2>التوقع حسب الشهر</h2>' + wrapT("<th>الشهر</th><th>العدد</th><th>القيمة</th><th>المرجحة</th>", monthRows) + "</div><div><h2>التوقع حسب الاحتمال</h2>" + wrapT("<th>الاحتمال</th><th>العدد</th><th>القيمة</th><th>المرجحة</th>", probRows) + "</div></div>");
+  if (!any) parts.push('<p class="muted">' + esc(rptT("noSections", rl)) + "</p>");
 
-      <h2>تفاصيل الديلات</h2>
-      <div class="table-wrap"><table class="rt"><thead><tr><th>العميل</th><th>المسار</th><th>المرحلة</th><th>السعر قبل الضريبة</th><th>ضريبة القيمة المضافة 15%</th><th>الإجمالي شامل الضريبة</th><th>المدفوع</th><th>المتبقي</th><th>توقع الفاتورة</th><th>بانتظار</th><th>أيام</th></tr></thead><tbody>${dealRows}</tbody></table></div>
-
-      <h2>العملاء المحتملون</h2>
-      <div class="table-wrap"><table class="rt"><thead><tr><th>العميل</th><th>الاحتمال</th><th>القيمة</th><th>المرجحة</th><th>الإغلاق</th><th>المتابعة</th></tr></thead><tbody>${prospectRows}</tbody></table></div>
-
-      <div class="report-two">
-        <div>
-          <h2>التوقع حسب الشهر</h2>
-          <div class="table-wrap"><table class="rt"><thead><tr><th>الشهر</th><th>العدد</th><th>القيمة</th><th>المرجحة</th></tr></thead><tbody>${monthRows}</tbody></table></div>
-        </div>
-        <div>
-          <h2>التوقع حسب الاحتمال</h2>
-          <div class="table-wrap"><table class="rt"><thead><tr><th>الاحتمال</th><th>العدد</th><th>القيمة</th><th>المرجحة</th></tr></thead><tbody>${probRows}</tbody></table></div>
-        </div>
-      </div>
-      <footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · ${esc(myCodeLabel())}</span></footer>
-    </article>`;
+  return '<article class="paper report report-sheet" id="report-paper" dir="' + (rl === "ar" ? "rtl" : "ltr") + '" lang="' + rl + '" data-i18n-skip>' +
+    '<header class="report-head"><div class="wordmark"><span class="en">JuffaliTrucks</span></div><div class="report-meta"><h1>تقرير المدير — متابعة الديلات والتوقع</h1>' +
+    "<p>البائع: <strong>" + esc(myCodeLabel()) + "</strong> · جدة · التاريخ: " + esc(formatDate(model.day)) + "</p>" +
+    (period ? '<p class="report-period"><strong>' + esc(period) + "</strong></p>" : "") + "</div></header>" +
+    '<div class="report-accent"></div>' + parts.join("") +
+    '<footer class="report-foot"><span>سري — للاستخدام الداخلي</span><span>JuffaliTrucks · ' + esc(myCodeLabel()) + "</span></footer></article>";
 }
 
 function settingsHtml() {
@@ -1247,6 +1312,7 @@ function dataEditor() {
       <p><button class="btn primary" type="submit">تغيير كلمة السر</button></p>
     </form>
     <p>${sessionToken() ? `<button class="btn" type="button" data-action="logout">تسجيل خروج</button>` : `<button class="btn primary" type="button" data-action="goto-login">تسجيل الدخول</button>`}</p>
+    ${twofaCardHtml()}
     <input id="import-file" type="file" accept="application/json" hidden>`;
 }
 
@@ -1462,8 +1528,17 @@ function askConfirm(title, body) {
 }
 function alertsHtml() {
   const actions = buildActions(state, todayISO());
-  const items = actions.map((action) => `<button class="action ${action.severity === "high" ? "high" : ""}" type="button" data-action="${action.prospectId ? "open-prospect" : "open-deal"}" data-id="${esc(action.prospectId || action.dealId)}"><b>${esc(action.title)}</b><small>${esc(action.detail || "")}</small></button>`).join("") || `<p class="muted">لا تنبيهات.</p>`;
-  return `<div class="inline"><b>التنبيهات</b><button type="button" data-action="toggle-alerts">إغلاق</button></div>${items}`;
+  const unread = actions.filter((action) => !isAlertRead(action)).length;
+  const visible = actions.filter((action) => !(isAlertRead(action) && alertsCleared[alertReadKey(action)]));
+  const clearedCount = actions.length - visible.length;
+  const hasReadVisible = visible.some((action) => isAlertRead(action));
+  const items = visible.map((action) => {
+    const read = isAlertRead(action);
+    return '<button class="action ' + (action.severity === "high" ? "high" : "") + (read ? " is-read" : " is-unread") + '" type="button" data-action="' + (action.prospectId ? "open-prospect" : "open-deal") + '" data-id="' + esc(action.prospectId || action.dealId) + '"><span class="alert-body"><b>' + esc(action.title) + '</b><small>' + esc(action.detail || "") + '</small></span>' + (read ? '<span class="alert-read-tag">' + esc("مقروءة") + '</span>' : '<span class="alert-new-dot" aria-hidden="true"></span>') + '</button>';
+  }).join("") || '<p class="muted">' + esc(actions.length ? "لا تنبيهات معروضة، المقروءة ممسوحة." : "لا تنبيهات.") + '</p>';
+  const status = actions.length && unread === 0 ? '<span class="alerts-allread">' + esc("الكل مقروء") + " ✓" + '</span>' : "";
+  const clearBtn = hasReadVisible ? '<button type="button" class="alerts-clear" data-action="alerts-clear-read">' + esc("مسح المقروءة") + '</button>' : (clearedCount ? '<button type="button" class="alerts-clear" data-action="alerts-show-read">' + esc("إظهار المقروءة") + '</button>' : "");
+  return '<div class="inline alerts-head"><b>' + esc("التنبيهات") + '</b>' + status + clearBtn + '<button type="button" data-action="toggle-alerts">' + esc("إغلاق") + '</button></div>' + items;
 }
 
 function bindDrag() {
@@ -1706,24 +1781,36 @@ async function resetSeed() {
   toast("عادت بيانات البداية");
 }
 
+function loginShell(inner, extraClass) {
+  return '<div class="login login-screen' + (extraClass ? " " + extraClass : "") + '" id="login-screen">' +
+    '<div class="login-topbar">' + I18N.switcher() + "</div>" +
+    '<main class="login-stage">' + inner + "</main>" +
+    '<footer class="login-credit" data-i18n-skip><span dir="ltr" lang="en">Designed &amp; built completely by Mohammad Alsmadi</span>' +
+    '<span dir="rtl" lang="ar">تم التصميم والتطوير بالكامل بواسطة <bdi dir="ltr">Mohammad Alsmadi</bdi></span></footer>' +
+  "</div>";
+}
+function loginBrandHtml() {
+  return '<div class="login-brand"><img class="login-logo" src="img/juffali-trucks-logo.png" alt="JuffaliTrucks">' +
+    
+    "<h1>متابعة الديلات</h1>" +
+    '<p class="muted">محمد الصمادي · ' + esc(myCodeLabel()) + " · جدة</p></div>";
+}
 function loginHtml() {
-  const head = `<div class="login-lang">${I18N.switcher()}</div><div class="wordmark"><span class="en">JuffaliTrucks</span></div>
-    <h1>متابعة الديلات</h1>
-    <p class="muted">محمد الصمادي · ${esc(myCodeLabel())} · جدة</p>`;
+  const head = loginBrandHtml();
   const error = `<p id="login-error" class="errors" ${ui.loginError ? "" : "hidden"}>${esc(ui.loginError)}</p>`;
   if (ui.authMode === "loading") {
-    return `<div class="login"><div class="login-card">${head}<p class="muted">جارٍ التحقق…</p></div></div>`;
+    return loginShell(`<div class="login-card login-single">${head}<p class="muted">جارٍ التحقق…</p></div>`);
   }
   if (ui.authMode === "offline") {
-    return `<div class="login"><div class="login-card">${head}
+    return loginShell(`<div class="login-card login-single">${head}
     <p class="errors">تعذر الاتصال بالسيرفر للتحقق من تسجيل الدخول.</p>
     <div class="inline"><button class="btn primary" type="button" data-action="retry-status">إعادة المحاولة</button></div>
-  </div></div>`;
+  </div>`);
   }
-  if (ui.authMode === "forgot") return forgotHtml(head, error);
-  if (ui.authMode === "reset") return resetHtml(head, error);
+  if (ui.authMode === "forgot") return loginShell(forgotHtml(head, error));
+  if (ui.authMode === "reset") return loginShell(resetHtml(head, error));
   if (ui.authMode === "setup") {
-    return `<div class="login"><form class="login-card" id="setup-form" autocomplete="on">
+    return loginShell(`<form class="login-card login-single" id="setup-form" autocomplete="on">
     ${head}
     <h2 class="login-sub">إعداد الدخول لأول مرة</h2>
     <p class="muted">أدخل اسم المستخدم واختر كلمة سر جديدة. تُحفظ على السيرفر مشفّرة، وتستخدمها بعدها لتسجيل الدخول من أي جهاز.</p>
@@ -1733,46 +1820,59 @@ function loginHtml() {
     <p class="muted">كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.</p>
     ${error}
     <div class="inline"><button class="btn primary" type="submit">حفظ ودخول</button></div>
-  </form></div>`;
+  </form>`);
   }
-  return `<div class="login"><form class="login-card" id="login-form" autocomplete="on">
-    ${head}
+  const totpStep = ui.authMode === "totp" && ui.totp;
+  const primary = totpStep ? totpFormHtml(error) : `<form class="login-form-pane" id="login-form" autocomplete="on">
+    <h2 class="login-sub">تسجيل الدخول</h2>
     <label class="field"><span>اسم المستخدم</span><input id="login-user" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="مثال: MJS" dir="ltr" required></label>
     <label class="field"><span>كلمة السر</span><input id="login-pass" type="password" autocomplete="current-password" required></label>
     ${error}
-    <div class="inline"><button class="btn primary" type="submit">تسجيل الدخول</button></div>
+    <div class="inline"><button class="btn primary login-submit" type="submit">تسجيل الدخول</button></div>
     <p class="forgot-line"><button class="linkbtn" type="button" data-action="forgot">نسيت كلمة السر؟</button></p>
-  </form></div>`;
+  </form>`;
+  const approveNote = ui.qrApproveId && !sessionToken() ? '<p class="qr-approve-note" id="qr-approve-note">سجّل الدخول أولاً على هذا الجهاز لتأكيد دخول الجهاز الجديد.</p>' : "";
+  if (totpStep) {
+    return loginShell('<div class="login-card login-single totp-step">' + head + approveNote + primary + "</div>");
+  }
+  const q = qrState();
+  const tab = q.tab === "qr" ? "qr" : "form";
+  return loginShell('<div class="login-card login-split" data-tab="' + tab + '">' +
+    '<div class="login-tabs" role="tablist"><button type="button" role="tab" data-action="login-tab" data-tab="form" aria-selected="' + (tab === "form") + '" class="' + (tab === "form" ? "active" : "") + '">اسم المستخدم وكلمة السر</button>' +
+    '<button type="button" role="tab" data-action="login-tab" data-tab="qr" aria-selected="' + (tab === "qr") + '" class="' + (tab === "qr" ? "active" : "") + '">تسجيل الدخول بالباركود</button></div>' +
+    '<section class="login-primary">' + head + approveNote + primary + "</section>" +
+    qrPanelHtml() +
+  "</div>", "with-qr");
 }
 function forgotHtml(head, error) {
   if (ui.forgotSent) {
-    return `<div class="login"><div class="login-card">
+    return `<div class="login-card login-single">
     ${head}
     <h2 class="login-sub">نسيت كلمة السر؟</h2>
     <p>إذا كان الحساب موجوداً، وصل رابط على الإيميل الاحتياطي <bdi dir="ltr">m•••@gmail.com</bdi></p>
     <p class="muted">الرابط صالح لمدة 30 دقيقة ويُستخدم مرة واحدة. تحقق من البريد الوارد ومجلد الرسائل غير المرغوب فيها.</p>
     ${error}
     <div class="inline"><button class="btn primary" type="button" data-action="back-login">العودة لتسجيل الدخول</button></div>
-  </div></div>`;
+  </div>`;
   }
-  return `<div class="login"><div class="login-card">
+  return `<div class="login-card login-single">
     ${head}
     <h2 class="login-sub">نسيت كلمة السر؟</h2>
     <p class="muted">سنرسل رابط إعادة تعيين كلمة السر إلى الإيميل الاحتياطي <bdi dir="ltr">m•••@gmail.com</bdi></p>
     ${error}
     <div class="inline"><button class="btn primary" type="button" data-action="forgot-send">إرسال رابط إعادة التعيين</button><button class="btn" type="button" data-action="back-login">رجوع</button></div>
-  </div></div>`;
+  </div>`;
 }
 function resetHtml(head, error) {
   if (ui.resetDone) {
-    return `<div class="login"><div class="login-card">
+    return `<div class="login-card login-single">
     ${head}
     <h2 class="login-sub">تم تغيير كلمة السر</h2>
     <p class="muted">تم تسجيل الخروج من جميع الأجهزة. سجّل الدخول بكلمة السر الجديدة.</p>
     <div class="inline"><button class="btn primary" type="button" data-action="back-login">تسجيل الدخول</button></div>
-  </div></div>`;
+  </div>`;
   }
-  return `<div class="login"><form class="login-card" id="reset-form" autocomplete="on">
+  return `<form class="login-card login-single" id="reset-form" autocomplete="on">
     ${head}
     <h2 class="login-sub">إعادة تعيين كلمة السر</h2>
     <label class="field"><span>كلمة السر الجديدة</span><input id="reset-pass" type="password" autocomplete="new-password" minlength="${MIN_PASSWORD}" required></label>
@@ -1780,13 +1880,438 @@ function resetHtml(head, error) {
     <p class="muted">كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.</p>
     ${error}
     <div class="inline"><button class="btn primary" type="submit">حفظ كلمة السر الجديدة</button></div>
-  </form></div>`;
+  </form>`;
 }
 function renderLogin() {
   ui.gate = "login";
   document.getElementById("app").innerHTML = loginHtml();
+  if (ui.authMode === "totp" && ui.totp) {
+    const input = document.getElementById("totp-code");
+    if (input && !input.disabled && document.activeElement !== input) { try { input.focus({ preventScroll: true }); } catch (e) { input.focus(); } }
+    if (!ui.totpTimer) ui.totpTimer = setInterval(tickTotpCountdown, 1000);
+  }
+  ensureQrLogin();
 }
+
+/* ===== TOTP 2FA (authenticator app) — login step shown only when the server answers {totpRequired:true} ===== */
+function stopTotpTimer() {
+  if (ui.totpTimer) { clearInterval(ui.totpTimer); ui.totpTimer = 0; }
+}
+function leaveTotp() {
+  stopTotpTimer();
+  ui.totp = null;
+}
+function totpLeftSeconds() {
+  if (!ui.totp) return 0;
+  return Math.max(0, Math.ceil((ui.totp.expiresAt - Date.now()) / 1000));
+}
+function totpCountdownText() {
+  const left = totpLeftSeconds();
+  const mm = Math.floor(left / 60), ss = String(left % 60).padStart(2, "0");
+  return "الوقت المتبقي: " + mm + ":" + ss;
+}
+function totpFormHtml(error) {
+  const t = ui.totp || { dead: false, busy: false, value: "" };
+  return '<form class="login-form-pane" id="totp-form" autocomplete="one-time-code" novalidate>' +
+    '<h2 class="login-sub">المصادقة الثنائية</h2>' +
+    '<p class="otp-sent">أدخل الرمز المكوّن من ستة أرقام من تطبيق المصادقة.</p>' +
+    '<p class="muted otp-valid" id="totp-countdown">' + totpCountdownText() + "</p>" +
+    '<label class="field otp-field"><span>رمز تطبيق المصادقة</span>' +
+      '<input id="totp-code" class="otp-input otp-input-6" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" dir="ltr"' +
+      ' aria-label="رمز تطبيق المصادقة" value="' + esc(t.value || "") + '"' + (t.dead ? " disabled" : "") + "></label>" +
+    error +
+    '<div class="inline otp-actions"><button class="btn primary" type="submit"' + (t.dead || t.busy ? " disabled" : "") + ">تأكيد الدخول</button></div>" +
+    '<p class="forgot-line"><button class="linkbtn" type="button" data-action="totp-back">رجوع</button></p>' +
+  "</form>";
+}
+function startTotpStep(data) {
+  stopTotpTimer();
+  stopQrLogin();
+  const secs = Number(data.expiresInSeconds) > 0 ? Number(data.expiresInSeconds) : 300;
+  ui.totp = { challengeId: String(data.challengeId || ""), expiresAt: Date.now() + secs * 1000, busy: false, dead: false, value: "" };
+  ui.authMode = "totp";
+  ui.loginError = "";
+  renderLogin();
+}
+function tickTotpCountdown() {
+  if (ui.authMode !== "totp" || !ui.totp || ui.gate !== "login") { stopTotpTimer(); return; }
+  const el = document.getElementById("totp-countdown");
+  if (el) el.textContent = I18N.tr(totpCountdownText());
+  if (totpLeftSeconds() <= 0 && !ui.totp.dead) {
+    ui.totp.dead = true;
+    ui.loginError = "انتهت صلاحية طلب الدخول. سجّل الدخول من جديد.";
+    stopTotpTimer();
+    renderLogin();
+  }
+}
+function totpErrorText(res) {
+  const d = (res && res.data) || {};
+  const left = Number.isFinite(Number(d.attemptsLeft)) ? Number(d.attemptsLeft) : 0;
+  switch (d.error) {
+    case "totp_invalid": return { text: "الرمز غير صحيح أو مستخدم من قبل. المحاولات المتبقية: " + left, dead: false };
+    case "totp_locked": return { text: "محاولات خاطئة كثيرة. سجّل الدخول من جديد.", dead: true };
+    case "totp_expired": return { text: "انتهت صلاحية طلب الدخول. سجّل الدخول من جديد.", dead: true };
+    case "totp_bad_request": return { text: "أدخل الرمز المكوّن من ستة أرقام.", dead: false };
+    case "locked": return { text: lockMessage(d), dead: true };
+    default: return { text: "تعذر تسجيل الدخول الآن. حاول مرة أخرى.", dead: false };
+  }
+}
+async function submitTotp() {
+  const t = ui.totp;
+  if (!t || ui.authMode !== "totp" || t.busy || t.dead) return;
+  const input = document.getElementById("totp-code");
+  const code = String((input && input.value) || "").replace(/\D/g, "").slice(0, 6);
+  t.value = code;
+  if (!/^\d{6}$/.test(code)) { ui.loginError = "أدخل الرمز المكوّن من ستة أرقام."; renderLogin(); return; }
+  t.busy = true;
+  const btn = document.querySelector("#totp-form button[type=submit]");
+  if (btn) { btn.disabled = true; btn.textContent = I18N.tr("جارٍ التحقق…"); }
+  let res;
+  try { res = await authRequest("?login=1", { action: "verify-totp", challengeId: t.challengeId, code: code }); }
+  catch (error) {
+    t.busy = false;
+    ui.loginError = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى.";
+    renderLogin();
+    return;
+  }
+  t.busy = false;
+  if (res.ok && res.data && res.data.token) { leaveTotp(); await afterLogin(res.data.token, res.data.expiresAt); return; }
+  const e = totpErrorText(res);
+  ui.loginError = e.text;
+  if (e.dead) t.dead = true;
+  else if ((res.data || {}).error === "totp_invalid") t.value = "";
+  renderLogin();
+}
+function onCodeInput(event) {
+  const input = event.target;
+  const clean = String(input.value || "").replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (ch) => String(ch.charCodeAt(0) & 15)).replace(/\D/g, "").slice(0, 6);
+  if (input.value !== clean) input.value = clean;
+  if (input.id === "totp-code") {
+    if (ui.totp) ui.totp.value = clean;
+    if (clean.length === 6) submitTotp();
+  }
+}
+
+/* ===== QR Code login (scan with a phone that is already signed in) ===== */
+const QR_POLL_MS = 2500;
+function qrState() {
+  if (!ui.qrLogin) ui.qrLogin = { status: "idle", qrId: "", pollSecret: "", expiresAt: 0, gen: 0, pollTimer: 0, tickTimer: 0, tab: "form" };
+  return ui.qrLogin;
+}
+function qrApproveUrl(qrId) {
+  return location.origin + location.pathname + "?qr-approve=" + encodeURIComponent(qrId);
+}
+function stopQrLogin() {
+  const q = ui.qrLogin;
+  if (!q) return;
+  q.gen++;
+  if (q.pollTimer) { clearTimeout(q.pollTimer); q.pollTimer = 0; }
+  if (q.tickTimer) { clearInterval(q.tickTimer); q.tickTimer = 0; }
+}
+function qrLeftText(q) {
+  const left = Math.max(0, Math.ceil((q.expiresAt - Date.now()) / 1000));
+  return Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+}
+function qrPanelHtml() {
+  const q = qrState();
+  let inner = "";
+  if (q.status === "ready") {
+    const svg = typeof QR !== "undefined" ? QR.svg(qrApproveUrl(q.qrId), { scale: 4, border: 3 }) : "";
+    inner = '<div class="qr-frame" id="qr-frame">' + svg + "</div>" +
+      '<p class="qr-timer"><span class="qr-timer-label">ينتهي خلال</span> <bdi dir="ltr" id="qr-countdown">' + qrLeftText(q) + "</bdi></p>";
+  } else if (q.status === "loading" || q.status === "idle") {
+    inner = '<div class="qr-frame qr-placeholder"><span class="muted">جارٍ تجهيز الباركود…</span></div>';
+  } else if (q.status === "expired") {
+    inner = '<div class="qr-frame qr-placeholder qr-expired"><span>انتهت صلاحية الباركود</span></div>' +
+      '<p><button class="btn" type="button" data-action="qr-refresh">تحديث الباركود</button></p>';
+  } else if (q.status === "approved") {
+    inner = '<div class="qr-frame qr-placeholder qr-ok"><span>تم التأكيد ✓ جارٍ الدخول…</span></div>';
+  } else {
+    inner = '<div class="qr-frame qr-placeholder"><span class="muted">بانتظار تحديث السيرفر</span></div>' +
+      '<p><button class="btn" type="button" data-action="qr-refresh">تحديث الباركود</button></p>';
+  }
+  return '<aside class="qr-panel" id="qr-panel" aria-label="تسجيل الدخول بالباركود">' +
+    '<h2 class="login-sub qr-title">تسجيل الدخول بالباركود</h2>' + inner +
+    '<p class="muted qr-hint">امسح الباركود بكاميرا جوالك المسجّل دخول فيه</p>' +
+  "</aside>";
+}
+function qrPanelVisible() {
+  return ui.gate === "login" && ui.authMode === "login" && !!document.getElementById("qr-panel");
+}
+function refreshQrPanel() {
+  const panel = document.getElementById("qr-panel");
+  if (!panel) return;
+  const tmp = document.createElement("div");
+  tmp.innerHTML = qrPanelHtml();
+  panel.replaceWith(tmp.firstChild);
+}
+async function startQrLogin() {
+  const q = qrState();
+  stopQrLogin();
+  const gen = q.gen;
+  q.status = "loading"; q.qrId = ""; q.pollSecret = "";
+  refreshQrPanel();
+  let res;
+  try { res = await authRequest("?qr-login-start=1", {}); }
+  catch (error) { res = null; }
+  if (gen !== q.gen || !qrPanelVisible()) return;
+  if (res && res.ok && res.data && /^[a-f0-9]{32}$/.test(res.data.qrId || "") && /^[a-f0-9]{32}$/.test(res.data.pollSecret || "")) {
+    const secs = Number(res.data.expiresInSeconds) > 0 ? Number(res.data.expiresInSeconds) : 120;
+    q.qrId = res.data.qrId; q.pollSecret = res.data.pollSecret; q.expiresAt = Date.now() + secs * 1000; q.status = "ready";
+    refreshQrPanel();
+    q.tickTimer = setInterval(tickQrCountdown, 1000);
+    q.pollTimer = setTimeout(() => pollQrLogin(gen), QR_POLL_MS);
+  } else {
+    q.status = "unavailable";
+    refreshQrPanel();
+  }
+}
+function tickQrCountdown() {
+  const q = ui.qrLogin;
+  if (!q || !qrPanelVisible()) { if (q && q.tickTimer) { clearInterval(q.tickTimer); q.tickTimer = 0; } return; }
+  if (q.status !== "ready") return;
+  if (q.expiresAt <= Date.now()) {
+    stopQrLogin();
+    q.status = "expired";
+    refreshQrPanel();
+    return;
+  }
+  const el = document.getElementById("qr-countdown");
+  if (el) el.textContent = qrLeftText(q);
+}
+async function pollQrLogin(gen) {
+  const q = ui.qrLogin;
+  if (!q || gen !== q.gen) return;
+  if (!qrPanelVisible() || q.status !== "ready") { stopQrLogin(); return; }
+  if (document.visibilityState === "hidden") { q.pollTimer = setTimeout(() => pollQrLogin(gen), QR_POLL_MS); return; }
+  let res;
+  try { res = await authRequest("?qr-login-poll=1", { qrId: q.qrId, pollSecret: q.pollSecret }); }
+  catch (error) { res = null; }
+  if (gen !== q.gen) return;
+  const d = (res && res.data) || {};
+  if (res && res.ok && d.status === "approved" && d.token) {
+    stopQrLogin();
+    q.status = "approved";
+    refreshQrPanel();
+    await afterLogin(d.token, d.expiresAt);
+    return;
+  }
+  if (res && (d.status === "expired" || res.status === 404 || res.status === 400)) {
+    stopQrLogin();
+    q.status = d.status === "expired" ? "expired" : "unavailable";
+    refreshQrPanel();
+    return;
+  }
+  q.pollTimer = setTimeout(() => pollQrLogin(gen), QR_POLL_MS);
+}
+function ensureQrLogin() {
+  if (!qrPanelVisible()) { stopQrLogin(); return; }
+  const q = qrState();
+  if (q.status === "idle" || (q.status === "ready" && q.expiresAt <= Date.now())) startQrLogin();
+  else if (q.status === "ready" && !q.pollTimer) {
+    if (!q.tickTimer) q.tickTimer = setInterval(tickQrCountdown, 1000);
+    q.pollTimer = setTimeout(() => pollQrLogin(q.gen), QR_POLL_MS);
+  }
+}
+
+/* ===== Phone side: approve a QR login (?qr-approve=<qrId>) ===== */
+function readQrApproveFromUrl() {
+  try {
+    const v = new URL(location.href).searchParams.get("qr-approve") || "";
+    return /^[a-f0-9]{32}$/.test(v) ? v : "";
+  } catch (error) { return ""; }
+}
+function clearQrApproveFromUrl() {
+  try {
+    const url = new URL(location.href);
+    if (!url.searchParams.has("qr-approve")) return;
+    url.searchParams.delete("qr-approve");
+    history.replaceState(null, "", url.pathname + (url.searchParams.toString() ? "?" + url.searchParams.toString() : "") + url.hash);
+  } catch (error) { /* ignore */ }
+}
+function qrApproveModalHtml() {
+  const a = ui.qrApprove;
+  if (!a) return "";
+  let body = "";
+  if (a.state === "done") {
+    body = '<p class="qr-approve-ok" id="qr-approve-ok">تم تأكيد الدخول للجهاز الجديد ✓</p>' +
+      '<div class="inline"><button class="btn primary" type="button" data-action="qr-approve-close">إغلاق</button></div>';
+  } else if (a.state === "error") {
+    body = '<p class="errors">' + esc(a.message || "") + "</p>" +
+      '<div class="inline"><button class="btn primary" type="button" data-action="qr-approve-close">إغلاق</button></div>';
+  } else {
+    body = "<p>هل تريد تسجيل الدخول على الجهاز الذي يعرض هذا الباركود؟ وافق فقط إذا كنت أنت من فتح تلك الصفحة.</p>" +
+      '<div class="inline"><button class="btn primary" type="button" data-action="qr-approve-yes"' + (a.state === "busy" ? " disabled" : "") + ">تأكيد الدخول</button>" +
+      '<button class="btn" type="button" data-action="qr-approve-close">إلغاء</button></div>';
+  }
+  return '<div class="modal qr-approve-modal" id="qr-approve-modal"><div class="modal-card" role="dialog" aria-modal="true">' +
+    '<h2 class="login-sub">تأكيد تسجيل دخول جهاز جديد؟</h2>' + body + "</div></div>";
+}
+function renderQrApprove() {
+  let host = document.getElementById("qr-approve-host");
+  if (!host) { host = document.createElement("div"); host.id = "qr-approve-host"; document.body.appendChild(host); }
+  host.innerHTML = qrApproveModalHtml();
+}
+function maybeShowQrApprove() {
+  if (!ui.qrApproveId || !sessionToken() || ui.gate !== "app") return;
+  if (!ui.qrApprove) ui.qrApprove = { qrId: ui.qrApproveId, state: "ask", message: "" };
+  renderQrApprove();
+}
+function closeQrApprove() {
+  ui.qrApprove = null;
+  ui.qrApproveId = "";
+  clearQrApproveFromUrl();
+  renderQrApprove();
+}
+async function approveQrLogin() {
+  const a = ui.qrApprove;
+  if (!a || a.state === "busy") return;
+  a.state = "busy";
+  renderQrApprove();
+  let res;
+  try { res = await totpApi("?qr-login-approve=1", "POST", { qrId: a.qrId }); }
+  catch (error) { a.state = "error"; a.message = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى."; renderQrApprove(); return; }
+  if (res.ok && res.data && res.data.approved) { a.state = "done"; clearQrApproveFromUrl(); }
+  else if (res.status === 401) { sessionEnded(); return; }
+  else if (res.status === 410 || res.status === 400) { a.state = "error"; a.message = "انتهت صلاحية الباركود أو تم استخدامه. حدّث الباركود على الجهاز الآخر وامسحه من جديد."; }
+  else { a.state = "error"; a.message = "تعذر تأكيد الدخول الآن. حاول مرة أخرى."; }
+  renderQrApprove();
+}
+
+/* ===== Settings: Two-Factor Auth (Authenticator App) card ===== */
+function twofaState() {
+  if (!ui.twofa) ui.twofa = { loaded: false, loading: false, enabled: false, enabledAt: "", setup: null, disableOpen: false, error: "", info: "", busy: false, unsupported: false };
+  return ui.twofa;
+}
+async function totpApi(query, method, body) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const headers = { "x-session-token": sessionToken() };
+    if (body) headers["content-type"] = "application/json";
+    const res = await fetch(SYNC_API + query, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined, signal: ctrl.signal, cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    return { ok: res.ok, status: res.status, data: data };
+  } finally { clearTimeout(timer); }
+}
+function twofaRefreshView() {
+  if (ui.gate === "app" && ui.screen === "settings" && ui.settingsTab === "data") render();
+}
+async function loadTwofaStatus(force) {
+  const f = twofaState();
+  if (!sessionToken() || f.loading || (f.loaded && !force)) return;
+  f.loading = true;
+  try {
+    const res = await totpApi("?totp-status=1", "GET");
+    if (res.ok && typeof res.data.enabled === "boolean") {
+      f.enabled = res.data.enabled; f.enabledAt = res.data.enabledAt || ""; f.loaded = true; f.unsupported = false;
+    } else if (res.status === 401) {
+      f.loading = false; sessionEnded(); return;
+    } else {
+      f.unsupported = true; f.loaded = true;
+    }
+  } catch (error) { f.unsupported = true; f.loaded = true; }
+  finally { f.loading = false; }
+  twofaRefreshView();
+}
+function twofaErrorText(res) {
+  const d = (res && res.data) || {};
+  switch (d.error) {
+    case "totp_invalid": return "الرمز غير صحيح أو مستخدم من قبل. انتظر الرمز التالي وحاول مرة أخرى.";
+    case "totp_bad_request": return "أدخل الرمز المكوّن من ستة أرقام.";
+    case "totp_no_setup": return "ابدأ الإعداد من جديد.";
+    case "totp_already_enabled": return "المصادقة الثنائية مفعّلة بالفعل.";
+    case "unauthorized": return "كلمة السر غير صحيحة.";
+    case "locked": { const secs = Number(d.retryAfter) || 300; return "محاولات كثيرة. حاول مرة أخرى بعد " + Math.ceil(secs / 60) + " دقيقة."; }
+    default: return "تعذر تنفيذ الطلب الآن. حاول مرة أخرى.";
+  }
+}
+function twofaCardHtml() {
+  if (!sessionToken()) return "";
+  const f = twofaState();
+  if (!f.loaded && !f.loading) setTimeout(() => loadTwofaStatus(), 0);
+  const badge = !f.loaded ? '<span class="twofa-badge">…</span>'
+    : f.enabled ? '<span class="twofa-badge on">مفعّلة</span>' : '<span class="twofa-badge off">غير مفعّلة</span>';
+  let body = "";
+  if (f.loaded && f.unsupported) {
+    body = '<p class="muted">المصادقة الثنائية غير متاحة على السيرفر حالياً.</p>';
+  } else if (f.loaded && f.setup) {
+    const st = f.setup;
+    const grouped = String(st.secret || "").replace(/(.{4})/g, "$1 ").trim();
+    const qr = typeof QR !== "undefined" ? QR.svg(st.otpauthUrl, { scale: 5 }) : "";
+    body = '<ol class="twofa-steps">' +
+      "<li>افتح تطبيق المصادقة على جوالك وأضف حساباً جديداً ثم امسح الباركود الظاهر هنا.</li>" +
+      "<li>إذا تعذّر المسح، أدخل المفتاح يدوياً.</li>" +
+      "<li>أدخل الرمز المكوّن من ستة أرقام الذي يظهر في التطبيق ثم اضغط زر تأكيد التفعيل.</li></ol>" +
+      '<div class="twofa-qr" id="twofa-qr">' + qr + "</div>" +
+      '<p class="twofa-secret-line"><span>المفتاح اليدوي:</span> <bdi class="twofa-secret" dir="ltr" id="twofa-secret">' + esc(grouped) + "</bdi> " +
+      '<button class="btn small" type="button" data-action="twofa-copy">نسخ المفتاح</button></p>' +
+      '<form id="twofa-confirm-form" class="login-inline" novalidate>' +
+      '<label class="field"><span>رمز تطبيق المصادقة</span><input id="twofa-confirm-code" class="twofa-code" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" dir="ltr"></label>' +
+      '<p class="inline"><button class="btn primary" type="submit">تأكيد التفعيل</button> <button class="btn" type="button" data-action="twofa-cancel">إلغاء</button></p></form>';
+  } else if (f.loaded && f.enabled && f.disableOpen) {
+    body = '<p class="muted">لإيقاف المصادقة الثنائية أدخل كلمة السر والرمز الحالي من تطبيق المصادقة.</p>' +
+      '<form id="twofa-disable-form" class="login-inline" novalidate>' +
+      '<label class="field"><span>كلمة السر</span><input id="twofa-pass" type="password" autocomplete="current-password"></label>' +
+      '<label class="field"><span>رمز تطبيق المصادقة</span><input id="twofa-disable-code" class="twofa-code" type="text" inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" maxlength="6" dir="ltr"></label>' +
+      '<p class="inline"><button class="btn danger" type="submit">إيقاف المصادقة الثنائية</button> <button class="btn" type="button" data-action="twofa-cancel">إلغاء</button></p></form>';
+  } else if (f.loaded && f.enabled) {
+    body = '<p class="muted">بعد كلمة السر سيُطلب عند الدخول رمز مكوّن من ستة أرقام من تطبيق المصادقة.</p>' +
+      '<p><button class="btn danger" type="button" data-action="twofa-disable-open">إيقاف المصادقة الثنائية</button></p>';
+  } else if (f.loaded) {
+    body = '<p class="muted">أضف طبقة حماية ثانية: بعد كلمة السر يُطلب رمز من تطبيق مصادقة على جوالك. مجاني ويعمل بدون إنترنت.</p>' +
+      '<p><button class="btn primary" type="button" data-action="twofa-setup">تفعيل تطبيق المصادقة</button></p>';
+  }
+  const msg = (f.error ? '<p class="errors" id="twofa-error">' + esc(f.error) + "</p>" : "") + (f.info ? '<p class="twofa-info" id="twofa-info" role="status">' + esc(f.info) + "</p>" : "");
+  return '<div class="twofa-card" id="twofa-card"><h2>المصادقة الثنائية – تطبيق المصادقة ' + badge + "</h2>" + body + msg + "</div>";
+}
+async function twofaSetup() {
+  const f = twofaState();
+  if (f.busy) return;
+  f.busy = true; f.error = ""; f.info = "";
+  let res;
+  try { res = await totpApi("?totp-setup=1", "POST", {}); }
+  catch (error) { f.busy = false; f.error = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى."; twofaRefreshView(); return; }
+  f.busy = false;
+  if (res.ok && res.data.secret && res.data.otpauthUrl) f.setup = { secret: res.data.secret, otpauthUrl: res.data.otpauthUrl };
+  else { f.error = twofaErrorText(res); if (res.data && res.data.error === "totp_already_enabled") f.enabled = true; }
+  twofaRefreshView();
+}
+async function twofaConfirm() {
+  const f = twofaState();
+  if (f.busy || !f.setup) return;
+  const code = val("twofa-confirm-code").replace(/\D/g, "");
+  if (!/^\d{6}$/.test(code)) { f.error = "أدخل الرمز المكوّن من ستة أرقام."; twofaRefreshView(); return; }
+  f.busy = true; f.error = "";
+  let res;
+  try { res = await totpApi("?totp-confirm=1", "POST", { code: code }); }
+  catch (error) { f.busy = false; f.error = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى."; twofaRefreshView(); return; }
+  f.busy = false;
+  if (res.ok && res.data.enabled) { f.setup = null; f.enabled = true; f.info = "تم تفعيل المصادقة الثنائية."; }
+  else f.error = twofaErrorText(res);
+  twofaRefreshView();
+}
+async function twofaDisable() {
+  const f = twofaState();
+  if (f.busy) return;
+  const password = val("twofa-pass");
+  const code = val("twofa-disable-code").replace(/\D/g, "");
+  if (!password) { f.error = "أدخل كلمة السر."; twofaRefreshView(); return; }
+  if (!/^\d{6}$/.test(code)) { f.error = "أدخل الرمز المكوّن من ستة أرقام."; twofaRefreshView(); return; }
+  f.busy = true; f.error = "";
+  let res;
+  try { res = await totpApi("?totp-disable=1", "POST", { password: password, code: code }); }
+  catch (error) { f.busy = false; f.error = "تعذر الاتصال بالسيرفر. تحقق من الإنترنت وحاول مرة أخرى."; twofaRefreshView(); return; }
+  f.busy = false;
+  if (res.ok && res.data.enabled === false) { f.enabled = false; f.disableOpen = false; f.info = "تم إيقاف المصادقة الثنائية."; }
+  else f.error = twofaErrorText(res);
+  twofaRefreshView();
+}
+
 async function showGate() {
+  leaveTotp();
+  stopQrLogin();
+  if (ui.qrLogin) ui.qrLogin.status = "idle";
   ui.gate = "login";
   const savedError = ui.loginError || "";
   ui.authMode = "loading";
@@ -1826,6 +2351,7 @@ async function submitLogin() {
     return;
   }
   if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt); return; }
+  if (res.ok && res.data && res.data.totpRequired && res.data.challengeId) { startTotpStep(res.data); return; }
   if (res.status === 409 && res.data && res.data.error === "not-configured") { ui.authMode = "setup"; ui.loginError = ""; }
   else if (res.status === 429) ui.loginError = lockMessage(res.data);
   else if (res.status === 401) ui.loginError = MSG_BAD_LOGIN;
@@ -1942,11 +2468,14 @@ async function submitChangePassword() {
 }
 function enterApp() {
   ui.gate = "app";
+  stopQrLogin();
+  if (ui.qrLogin) { ui.qrLogin.status = "idle"; ui.qrLogin.tab = "form"; }
   document.getElementById("app").innerHTML = shellHtml();
   render();
   maybeNotify();
   if (sessionToken()) syncNow();
   if (window.StockUI && window.StockUI.ensureLoaded) window.StockUI.ensureLoaded();
+  maybeShowQrApprove();
 }
 function openDeal(id) {
   ui.panel = { type: "deal-view", id: id };
@@ -2030,11 +2559,30 @@ function onClick(event) {
     ui.alertsOpen = !ui.alertsOpen;
     const alerts = document.getElementById("alerts");
     alerts.hidden = !ui.alertsOpen;
-    if (ui.alertsOpen) alerts.innerHTML = alertsHtml();
+    if (ui.alertsOpen) {
+      /* Opening the panel = reading: the list shows which alerts were new, then everything displayed becomes read and the badge clears. */
+      alerts.innerHTML = alertsHtml();
+      markDisplayedAlertsRead();
+      updateBell();
+    }
     return;
   }
-  if (action === "open-deal") { openDeal(id); return; }
-  if (action === "open-prospect") { openProspect(id); return; }
+  if (action === "alerts-clear-read") {
+    Object.keys(alertsRead).forEach((k) => { alertsCleared[k] = 1; });
+    saveReadAlerts();
+    const panel = document.getElementById("alerts");
+    if (panel) panel.innerHTML = alertsHtml();
+    return;
+  }
+  if (action === "alerts-show-read") {
+    alertsCleared = {};
+    saveReadAlerts();
+    const panel = document.getElementById("alerts");
+    if (panel) panel.innerHTML = alertsHtml();
+    return;
+  }
+  if (action === "open-deal") { if (ui.alertsOpen && el.closest && el.closest("#alerts")) markDisplayedAlertsRead(); openDeal(id); return; }
+  if (action === "open-prospect") { if (ui.alertsOpen && el.closest && el.closest("#alerts")) markDisplayedAlertsRead(); openProspect(id); return; }
   if (action === "edit-deal") { editDeal(id); return; }
   if (action === "new-deal") { newDeal(); return; }
   if (action === "dash-stage") { ui.stage = el.dataset.stage || ""; ui.track = ""; ui.search = ""; ui.showClosed = false; ui.screen = "deals"; ui.alertsOpen = false; render(); window.scrollTo(0, 0); return; }
@@ -2153,6 +2701,15 @@ function onClick(event) {
     showGate();
     return;
   }
+  if (action === "totp-back") { leaveTotp(); ui.loginError = ""; ui.authMode = "login"; renderLogin(); return; }
+  if (action === "login-tab") { const q = qrState(); q.tab = el.dataset.tab === "qr" ? "qr" : "form"; const card = document.querySelector(".login-split"); if (card) { card.dataset.tab = q.tab; document.querySelectorAll(".login-tabs [data-tab]").forEach((b) => { const on = b.dataset.tab === q.tab; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); }); } return; }
+  if (action === "qr-refresh") { startQrLogin(); return; }
+  if (action === "qr-approve-yes") { approveQrLogin(); return; }
+  if (action === "qr-approve-close") { closeQrApprove(); return; }
+  if (action === "twofa-setup") { twofaSetup(); return; }
+  if (action === "twofa-cancel") { const f = twofaState(); f.setup = null; f.disableOpen = false; f.error = ""; f.info = ""; render(); return; }
+  if (action === "twofa-copy") { if (ui.twofa && ui.twofa.setup) copyText(ui.twofa.setup.secret); return; }
+  if (action === "twofa-disable-open") { const f = twofaState(); f.disableOpen = true; f.error = ""; f.info = ""; render(); return; }
   if (action === "forgot") { ui.loginError = ""; ui.forgotSent = false; ui.authMode = "forgot"; renderLogin(); return; }
   if (action === "forgot-send") { sendForgot(); return; }
   if (action === "keep-mine") { keepMine(); return; }
@@ -2278,6 +2835,7 @@ function forceClose() {
   render();
 }
 function onInput(event) {
+  if (event.target && /^(twofa-confirm-code|twofa-disable-code|totp-code)$/.test(event.target.id || "")) { onCodeInput(event); return; }
   if (event.target.id === "q") {
     ui.search = event.target.value;
     render({ resultsOnly: true });
@@ -2404,6 +2962,9 @@ function onChange(event) {
 function onSubmit(event) {
   const form = event.target;
   if (form.id === "login-form") { event.preventDefault(); submitLogin(); return; }
+  if (form.id === "totp-form") { event.preventDefault(); submitTotp(); return; }
+  if (form.id === "twofa-confirm-form") { event.preventDefault(); twofaConfirm(); return; }
+  if (form.id === "twofa-disable-form") { event.preventDefault(); twofaDisable(); return; }
   if (form.id === "deal-form") { event.preventDefault(); saveDeal(); return; }
   if (form.id === "prospect-form") { event.preventDefault(); saveProspect(); return; }
   if (form.id === "setup-form") { event.preventDefault(); submitSetup(); return; }
@@ -2455,6 +3016,7 @@ function boot() {
     saveCache();
   }
   ui.resetToken = readResetTokenFromUrl();
+  ui.qrApproveId = readQrApproveFromUrl();
   if (ui.resetToken || !sessionToken()) { showGate(); return; }
   enterApp();
 }

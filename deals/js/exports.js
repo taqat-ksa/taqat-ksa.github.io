@@ -100,6 +100,18 @@ function xlAddTable(wb, name, columns, rows, day, subtitle) {
   return ws;
 }
 
+/* xlAddTable with report options: skip whole sheets and drop deal-table columns the user switched off. */
+function xlAddTableOpt(wb, opts, name, columns, rows, day, subtitle) {
+  if (opts && opts.skipSheets && opts.skipSheets.indexOf(name) >= 0) return null;
+  if (name === "الديلات" && opts && opts.dropDealHeaders && opts.dropDealHeaders.length) {
+    const keep = [];
+    columns.forEach((c, i) => { if (opts.dropDealHeaders.indexOf(c.header) < 0) keep.push(i); });
+    columns = keep.map((i) => columns[i]);
+    rows = rows.map((r) => keep.map((i) => r[i]));
+  }
+  return xlAddTable(wb, name, columns, rows, day, subtitle);
+}
+
 function xlStageText(lists, deal) {
   const c = stageCompact(lists, deal);
   return c.progress ? c.label + "  " + c.progress : c.label;
@@ -136,7 +148,7 @@ function buildProfessionalWorkbook(state, day, options) {
   wb.created = new Date();
 
   const deals = (opts.deals || state.deals).slice();
-  const openDeals = deals.filter((deal) => !isClosed(deal, lists));
+  const openDeals = (opts.summaryDeals || deals).filter((deal) => !isClosed(deal, lists));
 
   // ===== الملخص =====
   const summaryRows = [];
@@ -171,7 +183,7 @@ function buildProfessionalWorkbook(state, day, options) {
     const t = xlDealTotals(group);
     summaryRows.push(["حسب الأولوية", priorityName(p), t.count, t.trucks, vatTotals(group).before, vatTotals(group).vat, vatTotals(group).total, t.paid, t.balance]);
   });
-  xlAddTable(wb, "الملخص", [
+  xlAddTableOpt(wb, opts, "الملخص", [
     { header: "التصنيف", width: 18 },
     { header: "البند", width: 30 },
     { header: "عدد الديلات", width: 13, type: "int" },
@@ -211,7 +223,7 @@ function buildProfessionalWorkbook(state, day, options) {
       deal.notes || "",
     ];
   });
-  xlAddTable(wb, "الديلات", [
+  xlAddTableOpt(wb, opts, "الديلات", [
     { header: "#", width: 5, type: "int" },
     { header: "العميل", width: 32 },
     { header: "المسار", width: 13 },
@@ -257,7 +269,7 @@ function buildProfessionalWorkbook(state, day, options) {
       ]);
     });
   });
-  xlAddTable(wb, "الشاحنات", [
+  xlAddTableOpt(wb, opts, "الشاحنات", [
     { header: "#", width: 5, type: "int" },
     { header: "العميل", width: 32 },
     { header: "المرحلة", width: 16 },
@@ -291,7 +303,7 @@ function buildProfessionalWorkbook(state, day, options) {
       p.notes || "",
     ];
   });
-  xlAddTable(wb, "المحتملين", [
+  xlAddTableOpt(wb, opts, "المحتملين", [
     { header: "#", width: 5, type: "int" },
     { header: "العميل", width: 32 },
     { header: "الاحتمال", width: 10, type: "pct" },
@@ -340,7 +352,7 @@ function buildProfessionalWorkbook(state, day, options) {
     forecastRows.push(["ديلات مؤكدة حسب المرحلة", stageShortLabel(lists, stage.id), t.count, t.price, t.balance]);
   });
   forecastRows.push(["الإجمالي", "خط المحتملين المرجّح + المتبقي من المؤكدة", prospects.length + k.confirmedCount, "", Math.round(k.weighted) + (k.confirmedBalance || 0)]);
-  xlAddTable(wb, "التوقع", [
+  xlAddTableOpt(wb, opts, "التوقع", [
     { header: "التصنيف", width: 26 },
     { header: "البند", width: 34 },
     { header: "العدد", width: 10, type: "int" },
@@ -563,8 +575,20 @@ function rptTranslateWorkbook(wb, lang) {
 
 async function downloadManagerReportWorkbook(state, day) {
   const lang = reportLang();
-  const wb = buildProfessionalWorkbook(state, day, {});
+  const sc = rptScope(state), o = rptOpts();
+  const shown = sc.deals.filter((d) => (sc.isCompleted(d) ? o.sections.completed : o.sections.active));
+  const skip = [];
+  if (!o.sections.summary) skip.push("الملخص");
+  if (!o.sections.active && !o.sections.completed) skip.push("الديلات", "الشاحنات");
+  if (!o.sections.prospects) skip.push("المحتملين");
+  if (!o.sections.forecast) skip.push("التوقع");
+  const drop = [];
+  RPT_COLS.forEach((c) => { if (!o.cols[c.k]) c.x.forEach((h) => drop.push(h)); });
+  const wb = buildProfessionalWorkbook(sc.state, day, { deals: shown, summaryDeals: sc.deals, skipSheets: skip, dropDealHeaders: drop });
   if (!wb) { toast("تعذر تحميل مكتبة Excel"); return; }
+  if (!wb.worksheets.length) { toast(rptT("noSections")); return; }
+  const pt = rptPeriodText("ar");
+  if (pt) wb.eachSheet((ws) => { try { const c = ws.getCell("A2"); c.value = String(c.value) + " · " + pt; } catch (e) { /* ignore */ } });
   rptTranslateWorkbook(wb, lang);
   const buffer = await wb.xlsx.writeBuffer();
   const blob = new Blob([buffer], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -621,3 +645,185 @@ function printManagerReport(kind) {
   el.textContent = css;
   document.head.appendChild(el);
 })();
+
+
+/* =====================================================================
+   Manager report controls: date range, section / column toggles, row exclusion.
+   One source of truth (rptScope + rptOpts) used by the on-screen preview, Print, PDF and Excel.
+   ===================================================================== */
+const RPT_OPTS_KEY = "juffali.report.opts";
+const RPT_RANGE_KEY = "juffali.report.range";
+const RPT_EXCL_KEY = "juffali.report.excl";
+const RPT_SECTIONS = [
+  { k: "kpis", ar: "المؤشرات", en: "KPIs", de: "Kennzahlen" },
+  { k: "summary", ar: "ملخص المسارات", en: "Summary by Path", de: "Zusammenfassung nach Pfad" },
+  { k: "active", ar: "الديلات النشطة", en: "Active Deals", de: "Aktive Deals" },
+  { k: "completed", ar: "الديلات المنتهية أو المسلّمة", en: "Completed / Delivered Deals", de: "Abgeschlossene / gelieferte Deals" },
+  { k: "prospects", ar: "العملاء المحتملون", en: "Prospects", de: "Interessenten" },
+  { k: "forecast", ar: "التوقع", en: "Forecast", de: "Prognose" },
+];
+const RPT_COLS = [
+  { k: "customer", ar: "العميل", en: "Customer", de: "Kunde", x: ["العميل"] },
+  { k: "track", ar: "المسار", en: "Path", de: "Pfad", x: ["المسار"] },
+  { k: "stage", ar: "المرحلة", en: "Stage", de: "Phase", x: ["المرحلة", "التقدم"] },
+  { k: "price", ar: "السعر قبل الضريبة", en: "Price before VAT", de: "Preis vor MwSt.", x: ["السعر قبل الضريبة"] },
+  { k: "vat", ar: "ضريبة القيمة المضافة 15%", en: "VAT 15%", de: "MwSt. 15%", x: ["ضريبة القيمة المضافة 15%"] },
+  { k: "total", ar: "الإجمالي شامل الضريبة", en: "Total incl. VAT", de: "Gesamt inkl. MwSt.", x: ["الإجمالي شامل الضريبة"] },
+  { k: "paid", ar: "المدفوع", en: "Paid", de: "Bezahlt", x: ["المدفوع (ر.س)"] },
+  { k: "balance", ar: "المتبقي", en: "Remaining", de: "Offen", x: ["المتبقي (ر.س)"] },
+  { k: "invoice", ar: "توقع الفاتورة", en: "Expected invoice", de: "Erw. Rechnung", x: ["توقع الفاتورة"] },
+  { k: "waiting", ar: "بانتظار", en: "Waiting for", de: "Wartet auf", x: ["بانتظار"] },
+  { k: "days", ar: "أيام", en: "Days", de: "Tage", x: ["أيام في المرحلة"] },
+];
+const RPT_UI = {
+  title: { ar: "خيارات التقرير", en: "Report options", de: "Berichtsoptionen" },
+  from: { ar: "من تاريخ", en: "From", de: "Von" },
+  to: { ar: "إلى تاريخ", en: "To", de: "Bis" },
+  all: { ar: "الكل", en: "All", de: "Alle" },
+  month: { ar: "هذا الشهر", en: "This Month", de: "Dieser Monat" },
+  d30: { ar: "آخر 30 يوم", en: "Last 30 Days", de: "Letzte 30 Tage" },
+  d7: { ar: "آخر 7 أيام", en: "Last 7 Days", de: "Letzte 7 Tage" },
+  sections: { ar: "الأقسام المعروضة", en: "Sections to include", de: "Abschnitte" },
+  cols: { ar: "أعمدة جدول الديلات", en: "Deals table columns", de: "Spalten der Deal-Tabelle" },
+  colsAll: { ar: "إظهار الكل", en: "Show all", de: "Alle zeigen" },
+  excl: { ar: "مستبعد من التقرير", en: "Excluded", de: "Ausgeschlossen" },
+  restore: { ar: "استرجاع الكل", en: "Restore all", de: "Alle wiederherstellen" },
+  hint: { ar: "الفلترة حسب تاريخ إنشاء الديل / المحتمل. زر × يستبعد الصف من هذا التقرير فقط ولا يحذفه من التطبيق.", en: "Filtered by the deal / prospect created date. The × button removes a row from this report only; nothing is deleted from the app.", de: "Gefiltert nach Erstellungsdatum. Mit × wird eine Zeile nur aus diesem Bericht entfernt, nichts wird gelöscht." },
+  period: { ar: "الفترة", en: "Period", de: "Zeitraum" },
+  periodTo: { ar: "إلى", en: "to", de: "bis" },
+  hideRow: { ar: "استبعاد من التقرير", en: "Exclude from report", de: "Aus Bericht entfernen" },
+  noSections: { ar: "لا توجد أقسام محددة للتقرير.", en: "No sections selected for the report.", de: "Keine Abschnitte ausgewählt." },
+};
+function rptUiLang() {
+  const l = (window.I18N && I18N.lang) || "en";
+  return l === "ar" || l === "de" ? l : "en";
+}
+function rptT(key, lang) { const o = RPT_UI[key]; return o ? (o[lang || rptUiLang()] || o.en) : key; }
+function rptJson(store, key, fallback) {
+  try { const raw = store.getItem(key); if (raw) return JSON.parse(raw); } catch (e) { /* storage blocked */ }
+  return fallback;
+}
+function rptSave(store, key, value) { try { store.setItem(key, JSON.stringify(value)); } catch (e) { /* ignore */ } }
+function rptOpts() {
+  const saved = rptJson(localStorage, RPT_OPTS_KEY, {}) || {};
+  const sections = {}, cols = {};
+  RPT_SECTIONS.forEach((s) => { sections[s.k] = !(saved.sections && saved.sections[s.k] === false); });
+  RPT_COLS.forEach((c) => { cols[c.k] = !(saved.cols && saved.cols[c.k] === false); });
+  return { sections: sections, cols: cols };
+}
+function rptSaveOpts(o) { rptSave(localStorage, RPT_OPTS_KEY, o); }
+function rptRange() {
+  const r = rptJson(sessionStorage, RPT_RANGE_KEY, {}) || {};
+  const ok = (v) => (/^\d{4}-\d{2}-\d{2}$/.test(v || "") ? v : "");
+  return { from: ok(r.from), to: ok(r.to), preset: r.preset || "" };
+}
+function rptSaveRange(r) { rptSave(sessionStorage, RPT_RANGE_KEY, r); }
+function rptExcl() {
+  const e = rptJson(sessionStorage, RPT_EXCL_KEY, {}) || {};
+  return { deals: Array.isArray(e.deals) ? e.deals : [], prospects: Array.isArray(e.prospects) ? e.prospects : [] };
+}
+function rptSaveExcl(e) { rptSave(sessionStorage, RPT_EXCL_KEY, e); }
+/* Local (Riyadh-time) calendar date of a record: the created date, falling back to stage / update time. */
+function rptItemDate(item, isDeal) {
+  const raw = (item && (item.createdAt || (isDeal ? item.stageEnteredAt : "") || item.updatedAt)) || "";
+  if (!raw) return "";
+  const s = String(raw);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const t = Date.parse(s);
+  if (isNaN(t)) return s.slice(0, 10);
+  return new Date(t + 3 * 3600 * 1000).toISOString().slice(0, 10);
+}
+function rptInRange(date, range) {
+  if (!range.from && !range.to) return true;
+  if (!date) return true;
+  if (range.from && date < range.from) return false;
+  if (range.to && date > range.to) return false;
+  return true;
+}
+/* The deals / prospects that make up the report right now: date range applied, excluded rows removed. */
+function rptScope(st) {
+  const range = rptRange(), excl = rptExcl();
+  const dealsIn = (st.deals || []).filter((d) => rptInRange(rptItemDate(d, true), range));
+  const prosIn = (st.prospects || []).filter((p) => rptInRange(rptItemDate(p, false), range));
+  const exclD = new Set(excl.deals), exclP = new Set(excl.prospects);
+  const deals = dealsIn.filter((d) => !exclD.has(d.id));
+  const prospects = prosIn.filter((p) => !exclP.has(p.id));
+  const isActiveP = (p) => p.status === "active" && !p.archived;
+  const excluded = (dealsIn.length - deals.length) + (prosIn.filter(isActiveP).length - prospects.filter(isActiveP).length);
+  const lists = st.lists;
+  const deliverOrder = (((stageById(lists, "st-deliver") || {}).order) || 140);
+  const isCompleted = (d) => isClosed(d, lists) || ((((stageById(lists, d.stageId) || {}).order) || 0) >= deliverOrder);
+  return {
+    range: range, excluded: excluded, deals: deals, prospects: prospects, isCompleted: isCompleted,
+    state: Object.assign({}, st, { deals: deals, prospects: prospects }),
+  };
+}
+function rptPeriodText(lang) {
+  const r = rptRange();
+  if (!r.from && !r.to) return "";
+  const a = r.from || "…", b = r.to || "…";
+  return rptT("period", lang) + ": " + a + " " + rptT("periodTo", lang) + " " + b;
+}
+function rptControlsHtml() {
+  const lang = rptUiLang();
+  const o = rptOpts(), range = rptRange(), sc = rptScope(state);
+  const e = (v) => (typeof esc === "function" ? esc(v) : String(v));
+  const chip = (id, label) => '<button type="button" class="rpt-chip' + (range.preset === id ? " on" : "") + '" data-rpt-act="preset" data-v="' + id + '">' + e(label) + "</button>";
+  const sec = RPT_SECTIONS.map((s) => '<label class="rpt-check"><input type="checkbox" data-rpt-sec="' + s.k + '"' + (o.sections[s.k] ? " checked" : "") + "><span>" + e(s[lang]) + "</span></label>").join("");
+  const col = RPT_COLS.map((c) => '<label class="rpt-check"><input type="checkbox" data-rpt-col="' + c.k + '"' + (o.cols[c.k] ? " checked" : "") + "><span>" + e(c[lang]) + "</span></label>").join("");
+  const pill = sc.excluded > 0 ? '<span class="rpt-pill">' + e(rptT("excl", lang)) + ": " + sc.excluded + ' · <button type="button" class="rpt-restore" data-rpt-act="restore">' + e(rptT("restore", lang)) + "</button></span>" : "";
+  return '<section class="rpt-controls no-print" data-i18n-skip dir="' + (lang === "ar" ? "rtl" : "ltr") + '" lang="' + lang + '">' +
+    '<div class="rpt-row"><strong class="rpt-title">' + e(rptT("title", lang)) + "</strong>" + pill + "</div>" +
+    '<div class="rpt-row rpt-dates">' +
+      '<label class="rpt-date"><span>' + e(rptT("from", lang)) + '</span><input type="date" data-rpt-date="from" value="' + e(range.from) + '"></label>' +
+      '<label class="rpt-date"><span>' + e(rptT("to", lang)) + '</span><input type="date" data-rpt-date="to" value="' + e(range.to) + '"></label>' +
+      '<div class="rpt-chips">' + chip("all", rptT("all", lang)) + chip("month", rptT("month", lang)) + chip("d30", rptT("d30", lang)) + chip("d7", rptT("d7", lang)) + "</div>" +
+    "</div>" +
+    '<div class="rpt-group"><span class="rpt-label">' + e(rptT("sections", lang)) + '</span><div class="rpt-checks">' + sec + "</div></div>" +
+    '<details class="rpt-group rpt-colsbox" data-rpt-det' + (rptJson(sessionStorage, "juffali.report.det", false) ? " open" : "") + '><summary>' + e(rptT("cols", lang)) + '</summary><div class="rpt-checks">' + col + '</div><button type="button" class="rpt-chip" data-rpt-act="cols-all">' + e(rptT("colsAll", lang)) + "</button></details>" +
+    '<p class="rpt-hint">' + e(rptT("hint", lang)) + "</p></section>";
+}
+function rptRerender() {
+  const y = window.scrollY;
+  if (typeof render === "function") render({ force: true });
+  window.scrollTo(0, y);
+}
+function rptPresetRange(id) {
+  const today = todayISO();
+  if (id === "month") return { from: today.slice(0, 8) + "01", to: today, preset: id };
+  const back = (n) => { const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - n); return d.toISOString().slice(0, 10); };
+  if (id === "d30") return { from: back(29), to: today, preset: id };
+  if (id === "d7") return { from: back(6), to: today, preset: id };
+  return { from: "", to: "", preset: "all" };
+}
+document.addEventListener("click", (ev) => {
+  const t = ev.target && ev.target.closest ? ev.target.closest("[data-rpt-act]") : null;
+  if (!t) return;
+  const act = t.getAttribute("data-rpt-act");
+  if (act === "preset") rptSaveRange(rptPresetRange(t.getAttribute("data-v")));
+  else if (act === "restore") rptSaveExcl({ deals: [], prospects: [] });
+  else if (act === "cols-all") { const o = rptOpts(); RPT_COLS.forEach((c) => { o.cols[c.k] = true; }); rptSaveOpts(o); }
+  else if (act === "exclude") {
+    const ex = rptExcl(), list = t.getAttribute("data-kind") === "prospect" ? ex.prospects : ex.deals, id = t.getAttribute("data-id");
+    if (id && list.indexOf(id) < 0) list.push(id);
+    rptSaveExcl(ex);
+  } else return;
+  rptRerender();
+});
+document.addEventListener("change", (ev) => {
+  const t = ev.target;
+  if (!t || !t.getAttribute) return;
+  if (t.hasAttribute("data-rpt-date")) {
+    const r = rptRange();
+    r[t.getAttribute("data-rpt-date")] = t.value || "";
+    r.preset = "";
+    if (r.from && r.to && r.from > r.to) { const x = r.from; r.from = r.to; r.to = x; }
+    rptSaveRange(r);
+  } else if (t.hasAttribute("data-rpt-sec")) {
+    const o = rptOpts(); o.sections[t.getAttribute("data-rpt-sec")] = !!t.checked; rptSaveOpts(o);
+  } else if (t.hasAttribute("data-rpt-col")) {
+    const o = rptOpts(); o.cols[t.getAttribute("data-rpt-col")] = !!t.checked; rptSaveOpts(o);
+  } else return;
+  rptRerender();
+});
+document.addEventListener("toggle", (ev) => { const t = ev.target; if (t && t.hasAttribute && t.hasAttribute("data-rpt-det")) rptSave(sessionStorage, "juffali.report.det", !!t.open); }, true);
