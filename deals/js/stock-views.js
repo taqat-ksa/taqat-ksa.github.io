@@ -58,12 +58,14 @@
       const c = {
         vin: col("vin"), booking: col("temporary booking"), region: col("region booking"), seller: col("seller"),
         bookingDate: col("booking date"), reservation: col("reservation status"), customer: col("customer"), ext: col("extended booking"),
+        mileage: hdr.findIndex((x) => /mileage|odometer|kilomet|km|الممشى|ممشى|عداد/.test(x)),
       };
       if (c.vin < 0) return;
       const named = new Set(hdr.map((x, i) => (x ? i : -1)));
       for (let r = h; r < sheet.rows.length; r++) {
         const row = sheet.rows[r] || [];
         const vin = clean(row[c.vin]).toUpperCase();
+        const mileageRaw = get(c.mileage);
         if (!/^[A-Z0-9]{11,20}$/.test(vin) || !/\d/.test(vin)) continue;
         const get = (i) => (i >= 0 ? clean(row[i]) : "");
         let customer = get(c.customer);
@@ -80,6 +82,7 @@
           tab: clean(sheet.name), customer: stripTail(customer), spFromCust: spFromCust,
           booking: get(c.booking), bookingDate: get(c.bookingDate), reservation: get(c.reservation), ext: get(c.ext),
           seller: [get(c.seller), get(c.region)].filter(Boolean).join(" "),
+          mileage: mileageRaw,
         });
       }
     });
@@ -101,11 +104,12 @@
         rawBookingDate: x.bookingDate || r.payment || "",
         rawReservation: x.reservation || "",
         rawExtended: x.ext || "",
+        rawMileage: x.mileage || "",
       });
     });
     raw.forEach((x, vin) => {
       if (seen.has(vin)) return;
-      out.push({ vin: vin, tab: x.tab, customer: x.customer, salesperson: x.spFromCust || codeIn(x.booking) || codeIn(x.seller) || "", booking: x.booking, status: "", rawBookingDate: x.bookingDate, rawReservation: x.reservation, rawExtended: x.ext, model: "", type: "", year: "", fromRawOnly: true });
+      out.push({ vin: vin, tab: x.tab, customer: x.customer, salesperson: x.spFromCust || codeIn(x.booking) || codeIn(x.seller) || "", booking: x.booking, status: "", rawBookingDate: x.bookingDate, rawReservation: x.reservation, rawExtended: x.ext, rawMileage: x.mileage || "", model: "", type: "", year: "", fromRawOnly: true });
     });
     return out;
   }
@@ -516,10 +520,25 @@
   }
 
   function yardLast5(vin) { return String(vin || "").toUpperCase().replace(/[^A-Z0-9]/g, "").slice(-5); }
+  /* الممشى: يُقرأ من أي اسم حقل محتمل في بيانات الستوك، ثم من الشيت الخام، ويُنسّق 425,000 كم. */
+  function yardMileageOf(r) {
+    if (!r) return "";
+    const keys = ["mileage", "Mileage", "km", "KM", "odometer", "Odometer", "mileageKm", "kilometers", "kilometres", "الممشى"];
+    for (const k of keys) { const v = clean(r[k]); if (v && v !== "-" && v !== "—") return v; }
+    for (const k of Object.keys(r)) { if (/^(mileage|odometer|km$)/i.test(k)) { const v = clean(r[k]); if (v && v !== "-" && v !== "—") return v; } }
+    const raw = clean(r.rawMileage);
+    return raw && raw !== "-" && raw !== "—" ? raw : "";
+  }
   function yardMileage(v) {
-    const s = clean(v);
+    let s = clean(v);
     if (!s) return "—";
-    const n = Number(s.replace(/[,\s]/g, "").replace(/km/i, ""));
+    s = s.replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06F0));
+    const m = /-?\d[\d,\s .]*\d|\d/.exec(s);
+    if (!m) return "—";
+    let num = m[0].replace(/[\s ]/g, "");
+    if (/^\d{1,3}(\.\d{3})+$/.test(num)) num = num.replace(/\./g, "");
+    num = num.replace(/,/g, "");
+    const n = Number(num);
     if (!isFinite(n)) return s;
     return n.toLocaleString("en-US") + " " + yardT().kmUnit;
   }
@@ -669,7 +688,7 @@
       "@media print {",
       "  body.print-yard > *:not(#yard-print) { display: none !important; }",
       "  body.print-yard #yard-print { display: block !important; background: #fff; color: #000; page: yardpage; }",
-      "  @page yardpage { size: A4 portrait; margin: 12mm 10mm 14mm; }",
+      "  @page yardpage { size: A4 landscape; margin: 10mm; }",
       "}",
       "#yard-print .yd { font-family: 'IBM Plex Sans Arabic', 'Segoe UI', Arial, sans-serif; color: #000; background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }",
       "#yard-print .yd-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 8mm; border-bottom: 3px solid #ee7203; padding-bottom: 3mm; margin-bottom: 4mm; }",
@@ -678,8 +697,10 @@
       "#yard-print .yd-meta { font-size: 9.5pt; line-height: 1.6; text-align: end; color: #000; }",
       "#yard-print .yd-meta b { font-size: 12pt; }",
       "#yard-print table { width: 100%; border-collapse: collapse; font-size: 11pt; }",
-      "#yard-print thead { display: table-header-group; }",
-      "#yard-print tr { break-inside: avoid; page-break-inside: avoid; }",
+      "#yard-print thead { display: table-header-group !important; }",
+      "#yard-print tbody { display: table-row-group !important; }",
+      "@media print { html, body.print-yard, #yard-print, #yard-print .yd { overflow: visible !important; height: auto !important; } body.print-yard #yard-print, body.print-yard #yard-print .yd { display: block !important; } }",
+      "#yard-print tr, #yard-print tbody tr { break-inside: avoid !important; page-break-inside: avoid !important; }",
       "#yard-print th, #yard-print td { border: 1px solid #333; padding: 1.8mm 2mm; color: #000; vertical-align: middle; text-align: start; }",
       "#yard-print th { background: #1f2937; color: #fff; font-weight: 700; font-size: 10.5pt; }",
       "#yard-print tbody tr:nth-child(even) td { background: #f1f1f1; }",
@@ -736,7 +757,7 @@
         body += '<tr class="yd-group"><td colspan="' + cols + '">' + e(T.loc) + ": " + e(loc) + " (" + count + ")</td></tr>";
         prevLoc = loc;
       }
-      body += '<tr class="yd-' + item.kind + '"><td class="yd-n">' + (i + 1) + '</td><td class="yd-vin">' + e(yardLast5(r.vin)) + "</td><td>" + yardColorCell(r.color) + "</td><td>" + e(modelLabel(r)) + (clean(r.year) ? " <small>(" + e(clean(r.year)) + ")</small>" : "") + '</td><td class="yd-km">' + e(yardMileage(r.mileage)) + "</td><td>" + e(loc) + "</td>" + (withNote ? '<td class="yd-note">' + e(yardNote(item)) + "</td>" : "") + "</tr>";
+      body += '<tr class="yd-' + item.kind + '"><td class="yd-n">' + (i + 1) + '</td><td class="yd-vin">' + e(yardLast5(r.vin)) + "</td><td>" + yardColorCell(r.color) + "</td><td>" + e(modelLabel(r)) + (clean(r.year) ? " <small>(" + e(clean(r.year)) + ")</small>" : "") + '</td><td class="yd-km">' + e(yardMileage(yardMileageOf(r))) + "</td><td>" + e(loc) + "</td>" + (withNote ? '<td class="yd-note">' + e(yardNote(item)) + "</td>" : "") + "</tr>";
     });
     let host = document.getElementById("yard-print");
     if (!host) { host = document.createElement("div"); host.id = "yard-print"; document.body.appendChild(host); }
@@ -749,8 +770,12 @@
     const old = document.title;
     document.title = "Juffali-Yard-" + myLabel().replace(/\s*-\s*/g, "-") + "-" + riyadhToday();
     document.body.classList.add("print-yard");
+    /* صفحة أفقية لكشف الساحة فقط: قاعدة @page عامة تُحقن أثناء الطباعة وتُحذف بعدها حتى لا تؤثر على عروض الأسعار وغيرها. */
+    let pageStyle = document.getElementById("yard-page-style");
+    if (!pageStyle) { pageStyle = document.createElement("style"); pageStyle.id = "yard-page-style"; document.head.appendChild(pageStyle); }
+    pageStyle.textContent = "@media print { @page { size: A4 landscape !important; margin: 10mm; } }";
     let restored = false;
-    const done = () => { if (restored) return; restored = true; document.title = old; document.body.classList.remove("print-yard"); window.removeEventListener("afterprint", done); };
+    const done = () => { if (restored) return; restored = true; document.title = old; document.body.classList.remove("print-yard"); const ps = document.getElementById("yard-page-style"); if (ps) ps.remove(); window.removeEventListener("afterprint", done); };
     window.addEventListener("afterprint", done);
     window.print();
   }
