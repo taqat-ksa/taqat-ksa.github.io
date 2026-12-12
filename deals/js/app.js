@@ -396,14 +396,14 @@ const NAV_ICONS = {
   settings: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 14.5a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V20a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H10a1.6 1.6 0 0 0 1-1.5V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V10a1.6 1.6 0 0 0 1.5 1H20a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>',
 };
 function shellHtml() {
-  const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["quotes", "عرض سعر"], ["report", "التقرير"], ["settings", "الإعدادات"]];
+  const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["quotes", "عرض سعر"], ["report", "التقرير"], ["settings", "الإعدادات"]].filter(([id]) => MU.can(id));
   const nav = items.map(([id, label]) => `<button class="navbtn${ui.screen === id ? " active" : ""}" data-action="nav" data-screen="${id}">${label}</button>`).join("");
   const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong class="bnav-ico">${NAV_ICONS[id] || "•"}</strong>${label}</button>`).join("");
   return `
     <header class="top">
       <div class="brand">
         <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
-        <div class="sub">محمد الصمادي · ${esc(myCodeLabel())} · جدة</div>
+        <div class="sub"><span data-i18n-skip>${esc(MU.displayName())}</span> · ${esc(myCodeLabel())} · جدة</div>
       </div>
       <nav class="topnav">${nav}</nav>
       ${I18N.switcher()}
@@ -423,6 +423,8 @@ function shellHtml() {
 }
 function render(options) {
   if (ui.gate !== "app") return;
+  if (!MU.can(ui.screen)) ui.screen = MU.firstAllowed();
+  MU.applyFeatureClasses();
   if (!document.getElementById("main")) {
     document.getElementById("app").innerHTML = shellHtml();
   }
@@ -614,7 +616,7 @@ function dashHeaderHtml(day, taskCount) {
     ['data-action="dash-yard"', "طباعة كشف الساحة", '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="9" rx="2"/><path d="M7 14h10v7H7z"/>'],
     ['data-action="nav" data-screen="report"', "تقرير المدير", '<path d="M4 20.5h16M6.5 20.5v-6M11.5 20.5V8M16.5 20.5v-9.5"/>'],
   ].map(([attrs, label, icon], i) => '<button type="button" class="dash-qa' + (i === 0 ? " primary" : "") + '" ' + attrs + '><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + icon + '</svg><span>' + esc(label) + '</span></button>').join("");
-  return '<section class="dash-hero"><div class="dash-hero-main"><p class="dash-eyebrow"><span class="dash-num">1</span>اليوم</p><h1><span>' + esc(greet) + '</span>' + ((window.I18N && I18N.lang !== "ar") ? "," : "،") + ' <span class="dash-name">محمد</span></h1>'
+  return '<section class="dash-hero"><div class="dash-hero-main"><p class="dash-eyebrow"><span class="dash-num">1</span>اليوم</p><h1><span>' + esc(greet) + '</span>' + ((window.I18N && I18N.lang !== "ar") ? "," : "،") + ' <span class="dash-name" data-i18n-skip>' + esc(MU.firstName()) + '</span></h1>'
     + '<p class="dash-dates"><span>' + esc(greg) + '</span>' + (hijri ? '<span class="dash-dot" aria-hidden="true">•</span><span>' + esc(hijri) + '</span>' : "") + '</p>'
     + '<p class="dash-sub"><b class="dash-tabnum">' + dashNum(taskCount) + '</b> <span>مهام اليوم</span><span class="dash-dot" aria-hidden="true">•</span><span>' + esc(myCodeLabel()) + '</span></p></div>'
     + '<div class="dash-qa-row">' + qa + '</div></section>';
@@ -1221,12 +1223,13 @@ function reportHtmlRaw(rl) {
 }
 
 function settingsHtml() {
-  const tabs = [["customers", "العملاء"], ["people", "الأشخاص"], ["financeContacts", "جهات التمويل"], ["financeCompanies", "شركات التمويل"], ["stages", "المراحل"], ["extra", "قوائم إضافية"], ["alerts", "التنبيهات"], ["data", "البيانات"]];
+  const tabs = [["customers", "العملاء"], ["people", "الأشخاص"], ["financeContacts", "جهات التمويل"], ["financeCompanies", "شركات التمويل"], ["stages", "المراحل"], ["extra", "قوائم إضافية"], ["alerts", "التنبيهات"], ["data", "البيانات"]].concat(MU.isOwner() ? [["admin", "لوحة الإدارة"]] : []);
   const nav = `<div class="tabs">${tabs.map(([id, label]) => `<button type="button" class="navbtn${ui.settingsTab === id ? " active" : ""}" data-action="settings-tab" data-tab="${id}">${label}</button>`).join("")}</div>`;
   return `<div class="page-head"><div><h1>الإعدادات والقوائم</h1><p>القوائم تُخزَّن بالمعرّف، فتعديل الاسم ينعكس على الديلات.</p></div></div>${nav}${settingsBody()}`;
 }
 function settingsBody() {
   const tab = ui.settingsTab;
+  if (tab === "admin") return MU.isOwner() ? MU.adminHtml() : "";
   if (tab === "stages") return stagesEditor();
   if (tab === "extra") return extraEditor();
   if (tab === "alerts") return alertsEditor();
@@ -1825,7 +1828,7 @@ function loginHtml() {
   const totpStep = ui.authMode === "totp" && ui.totp;
   const primary = totpStep ? totpFormHtml(error) : `<form class="login-form-pane" id="login-form" autocomplete="on">
     <h2 class="login-sub">تسجيل الدخول</h2>
-    <label class="field"><span>اسم المستخدم</span><input id="login-user" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="مثال: MJS" dir="ltr" required></label>
+    <label class="field"><span>اسم المستخدم أو البريد الإلكتروني</span><input id="login-user" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" autocomplete="username" placeholder="MJS / name@company.com" dir="ltr" required></label>
     <label class="field"><span>كلمة السر</span><input id="login-pass" type="password" autocomplete="current-password" required></label>
     ${error}
     <div class="inline"><button class="btn primary login-submit" type="submit">تسجيل الدخول</button></div>
@@ -1836,11 +1839,13 @@ function loginHtml() {
     return loginShell('<div class="login-card login-single totp-step">' + head + approveNote + primary + "</div>");
   }
   const q = qrState();
-  const tab = q.tab === "qr" ? "qr" : "form";
+  const tab = q.tab === "qr" || q.tab === "signup" ? q.tab : "form";
+  const pane = tab === "signup" ? MU.signupHtml() : primary;
   return loginShell('<div class="login-card login-split" data-tab="' + tab + '">' +
     '<div class="login-tabs" role="tablist"><button type="button" role="tab" data-action="login-tab" data-tab="form" aria-selected="' + (tab === "form") + '" class="' + (tab === "form" ? "active" : "") + '">اسم المستخدم وكلمة السر</button>' +
-    '<button type="button" role="tab" data-action="login-tab" data-tab="qr" aria-selected="' + (tab === "qr") + '" class="' + (tab === "qr" ? "active" : "") + '">تسجيل الدخول بالباركود</button></div>' +
-    '<section class="login-primary">' + head + approveNote + primary + "</section>" +
+    '<button type="button" role="tab" data-action="login-tab" data-tab="qr" aria-selected="' + (tab === "qr") + '" class="' + (tab === "qr" ? "active" : "") + '">تسجيل الدخول بالباركود</button>' +
+    '<button type="button" role="tab" data-action="login-tab" data-tab="signup" aria-selected="' + (tab === "signup") + '" class="' + (tab === "signup" ? "active" : "") + '">إنشاء حساب جديد</button></div>' +
+    '<section class="login-primary">' + head + approveNote + pane + "</section>" +
     qrPanelHtml() +
   "</div>", "with-qr");
 }
@@ -1975,7 +1980,7 @@ async function submitTotp() {
     return;
   }
   t.busy = false;
-  if (res.ok && res.data && res.data.token) { leaveTotp(); await afterLogin(res.data.token, res.data.expiresAt); return; }
+  if (res.ok && res.data && res.data.token) { leaveTotp(); await afterLogin(res.data.token, res.data.expiresAt, res.data.user); return; }
   const e = totpErrorText(res);
   ui.loginError = e.text;
   if (e.dead) t.dead = true;
@@ -2093,7 +2098,7 @@ async function pollQrLogin(gen) {
     stopQrLogin();
     q.status = "approved";
     refreshQrPanel();
-    await afterLogin(d.token, d.expiresAt);
+    await afterLogin(d.token, d.expiresAt, d.user);
     return;
   }
   if (res && (d.status === "expired" || res.status === 404 || res.status === 400)) {
@@ -2322,8 +2327,10 @@ async function showGate() {
   ui.loginError = savedError;
   renderLogin();
 }
-async function afterLogin(token, expiresAt) {
+async function afterLogin(token, expiresAt, user) {
+  const switched = user ? MU.setUser(user) : false;
   saveSession(token, expiresAt);
+  if (switched) { location.reload(); return; }
   ui.loginError = "";
   sessionStorage.removeItem("juffali.skip");
   enterApp();
@@ -2350,7 +2357,7 @@ async function submitLogin() {
     renderLogin();
     return;
   }
-  if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt); return; }
+  if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt, res.data.user); return; }
   if (res.ok && res.data && res.data.totpRequired && res.data.challengeId) { startTotpStep(res.data); return; }
   if (res.status === 409 && res.data && res.data.error === "not-configured") { ui.authMode = "setup"; ui.loginError = ""; }
   else if (res.status === 429) ui.loginError = lockMessage(res.data);
@@ -2372,7 +2379,7 @@ async function submitSetup() {
     renderLogin();
     return;
   }
-  if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt); return; }
+  if (res.ok && res.data && res.data.token) { await afterLogin(res.data.token, res.data.expiresAt, res.data.user); return; }
   if (res.status === 403) ui.loginError = "اسم المستخدم هذا غير مسموح له بإعداد الدخول.";
   else if (res.status === 409) { ui.authMode = "login"; ui.loginError = "تم إعداد الدخول مسبقاً. سجّل الدخول باسم المستخدم وكلمة السر."; }
   else if (res.status === 400) ui.loginError = `كلمة السر يجب أن تكون ${MIN_PASSWORD} أحرف على الأقل.`;
@@ -2441,7 +2448,8 @@ async function logout() {
   clearSession();
   if (token) { try { await authRequest("?logout=1", null, token); } catch (error) { /* offline */ } }
   ui.loginError = "";
-  showGate();
+  MU.logout();
+  location.reload();
 }
 async function submitChangePassword() {
   const current = val("cp-current");
@@ -2476,6 +2484,7 @@ function enterApp() {
   if (sessionToken()) syncNow();
   if (window.StockUI && window.StockUI.ensureLoaded) window.StockUI.ensureLoaded();
   maybeShowQrApprove();
+  MU.refreshMe();
 }
 function openDeal(id) {
   ui.panel = { type: "deal-view", id: id };
@@ -2529,6 +2538,7 @@ function onClick(event) {
   if (!el) return;
   const action = el.dataset.action;
   const id = el.dataset.id;
+  if (/^(signup|admin)-/.test(action)) { MU.onClick(action, el); return; }
   if (action === "nav") {
     const wasStock = ui.screen === "stock";
     ui.screen = el.dataset.screen;
@@ -2702,7 +2712,7 @@ function onClick(event) {
     return;
   }
   if (action === "totp-back") { leaveTotp(); ui.loginError = ""; ui.authMode = "login"; renderLogin(); return; }
-  if (action === "login-tab") { const q = qrState(); q.tab = el.dataset.tab === "qr" ? "qr" : "form"; const card = document.querySelector(".login-split"); if (card) { card.dataset.tab = q.tab; document.querySelectorAll(".login-tabs [data-tab]").forEach((b) => { const on = b.dataset.tab === q.tab; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); }); } return; }
+  if (action === "login-tab") { const q = qrState(); const prevTab = q.tab; q.tab = el.dataset.tab === "qr" || el.dataset.tab === "signup" ? el.dataset.tab : "form"; if (q.tab === "signup" || prevTab === "signup") { renderLogin(); if (q.tab === "qr" && typeof ensureQrLogin === "function") ensureQrLogin(); return; } const card = document.querySelector(".login-split"); if (card) { card.dataset.tab = q.tab; document.querySelectorAll(".login-tabs [data-tab]").forEach((b) => { const on = b.dataset.tab === q.tab; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); }); } return; }
   if (action === "qr-refresh") { startQrLogin(); return; }
   if (action === "qr-approve-yes") { approveQrLogin(); return; }
   if (action === "qr-approve-close") { closeQrApprove(); return; }
@@ -2961,6 +2971,7 @@ function onChange(event) {
 }
 function onSubmit(event) {
   const form = event.target;
+  if (MU.onSubmit(form)) { event.preventDefault(); return; }
   if (form.id === "login-form") { event.preventDefault(); submitLogin(); return; }
   if (form.id === "totp-form") { event.preventDefault(); submitTotp(); return; }
   if (form.id === "twofa-confirm-form") { event.preventDefault(); twofaConfirm(); return; }

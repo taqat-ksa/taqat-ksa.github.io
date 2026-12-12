@@ -332,6 +332,12 @@ function normalizeMyCodes(list) {
 function myCodes(state_) {
   const st = (state_ || (typeof state !== "undefined" ? state : null));
   const list = normalizeMyCodes(st && st.settings && st.settings.myCodes);
+  // حساب زميل: لا نستخدم رموز صاحب الموقع الافتراضية أبداً، بل رمز البائع الخاص به.
+  if (typeof window !== "undefined" && window.MU && !window.MU.isOwner()) {
+    const isDefault = list.length === DEFAULT_MY_CODES.length && list.every((c, i) => c === DEFAULT_MY_CODES[i]);
+    if (!list.length || isDefault) { const own = window.MU.sellerCode(); return own ? [own] : ["—"]; }
+    return list;
+  }
   return list.length ? list : DEFAULT_MY_CODES.slice();
 }
 // الرمز المعروض في العناوين وأسماء الملفات: أول رمز في القائمة
