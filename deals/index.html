@@ -1,58 +1,31 @@
 <!DOCTYPE html>
-<html lang="en" dir="ltr">
+<html lang="ar" dir="rtl">
 <head>
-  <meta charset="utf-8">
-  <script>try{var l=localStorage.getItem("juffali.lang");if(l==="ar"||l==="de"){document.documentElement.lang=l;document.documentElement.dir=l==="ar"?"rtl":"ltr";}}catch(e){}</script>
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#030304">
-  <title>JuffaliTrucks</title>
-  <link rel="icon" type="image/png" href="icons/icon-192.png">
-  <link rel="manifest" href="manifest.webmanifest">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="JuffaliTrucks">
-  <link rel="stylesheet" href="css/styles.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Juffali Trucks Portal</title>
+<link rel="canonical" href="https://juffali-trucks-portal.vercel.app/">
+<meta http-equiv="refresh" content="0; url=https://juffali-trucks-portal.vercel.app/">
+<script>
+(function () {
+  var target = "https://juffali-trucks-portal.vercel.app/" + location.search + location.hash;
+  try {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) { regs.forEach(function (r) { r.unregister(); }); }).catch(function () {});
+    }
+    if (window.caches && caches.keys) {
+      caches.keys().then(function (keys) { keys.forEach(function (k) { if (k.indexOf("jt-deals-") === 0) caches.delete(k); }); }).catch(function () {});
+    }
+  } catch (e) {}
+  location.replace(target);
+})();
+</script>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0F1115;color:#fff;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;text-align:center}a{color:#EE7203}</style>
 </head>
 <body>
-  <div id="app"></div>
-  <noscript>This app needs JavaScript. Your data stays on this device. / التطبيق يحتاج جافاسكربت.</noscript>
-  <script src="vendor/exceljs.min.js"></script>
-  <script src="vendor/msal-browser.min.js"></script>
-  <script src="js/i18n-dict.js"></script>
-  <script src="js/i18n.js"></script>
-  <script src="js/config.js"></script>
-  <script src="js/data.js"></script>
-  <script src="js/domain.js"></script>
-  <script src="js/exports.js"></script>
-  <script src="js/stock-parse.js"></script>
-  <script src="js/stock.js"></script>
-  <script src="js/stock-views.js"></script>
-  <script src="js/truck-specs-data.js"></script>
-  <script src="js/quotes.js"></script>
-  <script src="js/qr.js"></script>
-  <script src="vendor/jsQR.js"></script><script src="js/qrmobile.js"></script><script src="js/multiuser.js"></script><script src="js/app.js"></script>
-<script>
-  if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
-    window.addEventListener("load", function () { navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(function () {}); });
-  }
-</script>
-<script>
-  (function () {
-    var ua = navigator.userAgent || "";
-    var ios = /iPhone|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
-    var standalone = navigator.standalone === true || (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches);
-    var KEY = "juffali.ios.hint.done";
-    try { if (!ios || standalone || localStorage.getItem(KEY)) return; } catch (e) { return; }
-    window.addEventListener("load", function () {
-      var box = document.createElement("div");
-      box.className = "ios-hint";
-      box.innerHTML = '<p>لتثبيت التطبيق على الآيفون: اضغط زر <b>مشاركة</b> ثم <b>«إضافة إلى الشاشة الرئيسية»</b>.<br><small>Share ← Add to Home Screen</small></p><button type="button" class="btn">حسناً</button>';
-      box.querySelector("button").onclick = function () { try { localStorage.setItem(KEY, "1"); } catch (e) {} box.remove(); };
-      document.body.appendChild(box);
-    });
-  })();
-</script>
+<p><b style="color:#EE7203">Juffali</b> <b>Trucks</b><br>
+انتقلنا إلى عنوان جديد — We have moved:<br>
+<a href="https://juffali-trucks-portal.vercel.app/">juffali-trucks-portal.vercel.app</a></p>
 </body>
 </html>
