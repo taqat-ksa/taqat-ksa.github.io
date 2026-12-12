@@ -1,7 +1,7 @@
 /* واجهة متابعة الديلات. تعمل من المتصفح مباشرة، وتزامن مع السيرفر بعد تسجيل الدخول باسم المستخدم وكلمة السر. */
 
 /* خادم المزامنة (مخفي). الواجهة نفسها مستضافة على GitHub Pages. */
-const SYNC_API = "https://juffali-deals-me.netlify.app/.netlify/functions/state";
+const SYNC_API = "https://juffali-deals-api.vercel.app/api/state";
 
 const CACHE_KEY = "juffali.me.cache.v1";
 const SESSION_KEY = "juffali.me.session";
@@ -1517,15 +1517,16 @@ function renderModal() {
   }
   if (ui.confirm) {
     el.hidden = false;
-    el.innerHTML = `<div class="modal-card"><h3>${esc(ui.confirm.title)}</h3><p>${esc(ui.confirm.body)}</p><div class="inline"><button class="btn primary" type="button" data-action="confirm-yes">تأكيد</button><button class="btn" type="button" data-action="confirm-no">إلغاء</button></div></div>`;
+    const cf = ui.confirm, who = cf.who ? '<p class="confirm-who" data-i18n-skip><strong>' + esc(cf.who.name) + '</strong><bdi dir="ltr">' + esc(cf.who.email) + '</bdi></p>' : "";
+    el.innerHTML = `<div class="modal-card"><h3>${esc(cf.title)}</h3>${who}<p>${esc(cf.body)}</p><div class="inline"><button class="btn ${cf.danger ? "danger member-delete" : "primary"}" type="button" data-action="confirm-yes">${esc(cf.yes || "تأكيد")}</button><button class="btn" type="button" data-action="confirm-no">إلغاء</button></div></div>`;
     return;
   }
   el.hidden = true;
   el.innerHTML = "";
 }
-function askConfirm(title, body) {
+function askConfirm(title, body, opts) {
   return new Promise((resolve) => {
-    ui.confirm = { title: title, body: body, resolve: resolve };
+    ui.confirm = { title: title, body: body, resolve: resolve, who: opts && opts.who, yes: opts && opts.yes, danger: !!(opts && opts.danger) };
     renderModal();
   });
 }

@@ -286,7 +286,7 @@
         '<div class="preset-row"><span>قوالب جاهزة:</span><button type="button" class="btn small" data-action="admin-preset" data-preset="full" data-uid="' + esc(u.id) + '">صلاحيات كاملة</button><button type="button" class="btn small" data-action="admin-preset" data-preset="sales" data-uid="' + esc(u.id) + '">المبيعات الأساسية</button><button type="button" class="btn small" data-action="admin-preset" data-preset="quotes" data-uid="' + esc(u.id) + '">عروض الأسعار فقط</button></div>' +
         '<div class="perm-group"><h4>القوائم المسموحة</h4><div class="perm-grid">' + TABS.map(function (t) { return toggleHtml(u.id, "tabs", t[0], t[1], p.tabs[t[0]] !== false); }).join("") + "</div></div>" +
         '<div class="perm-group"><h4>المزايا</h4><div class="perm-grid">' + FEATS.map(function (f) { return toggleHtml(u.id, "features", f[0], f[1], p.features[f[0]] !== false); }).join("") + "</div></div>" +
-        '<div class="inline"><button type="button" class="btn primary" data-action="admin-save" data-uid="' + esc(u.id) + '">حفظ الصلاحيات</button></div></article>';
+        '<div class="inline member-actions"><button type="button" class="btn primary" data-action="admin-save" data-uid="' + esc(u.id) + '">حفظ الصلاحيات</button><button type="button" class="btn danger member-delete" data-action="admin-delete" data-uid="' + esc(u.id) + '">حذف العضو</button></div></article>';
     }).join("");
     return '<section class="card admin-panel" id="admin-panel">' + head + '<div class="member-list">' + body + "</div></section>";
   }
@@ -316,6 +316,25 @@
     if (action === "admin-save") {
       var r = await adminUpdate({ userId: el.dataset.uid, permissions: adm.draft[el.dataset.uid] });
       if (r && r.ok) { toast("تم حفظ صلاحيات المشترك ✓"); loadAdmin(); } else toast("تعذر حفظ الصلاحيات");
+      return true;
+    }
+    if (action === "admin-delete") {
+      var du = (adm.users || []).filter(function (x) { return x.id === el.dataset.uid; })[0]; if (!du) return true;
+      if (typeof askConfirm !== "function") return true;
+      var yes = await askConfirm("حذف العضو", "سيتم حذف حسابه وسيصله إشعار على الإيميل بأنه تم حذفه ويمكنه التسجيل من جديد في أي وقت. وستُستعاد بياناته السابقة تلقائياً عند إعادة التسجيل بنفس البريد الإلكتروني. هل أنت متأكد؟", { who: { name: du.fullName, email: du.email }, yes: "حذف العضو", danger: true });
+      if (!yes) return true;
+      if (el && el.disabled !== undefined) el.disabled = true;
+      var dr = null;
+      try { dr = await authRequest("?admin-delete-user=1", { userId: du.id }, sessionToken()); } catch (e) { dr = null; }
+      if (dr && dr.ok && dr.data && dr.data.ok) {
+        adm.users = (adm.users || []).filter(function (x) { return x.id !== du.id; }); delete adm.draft[du.id];
+        repaintAdmin();
+        toast(dr.data.emailSent ? "تم حذف العضو وإرسال إشعار له على الإيميل" : "تم حذف العضو (تعذّر إرسال إشعار الإيميل)");
+      } else {
+        if (el && el.disabled !== undefined) el.disabled = false;
+        if (dr && dr.status === 404) { toast("هذا العضو غير موجود بالفعل"); loadAdmin(); }
+        else toast("تعذر حذف العضو");
+      }
       return true;
     }
     if (action === "admin-toggle") {
