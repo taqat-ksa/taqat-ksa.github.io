@@ -402,7 +402,7 @@ function shellHtml() {
   return `
     <header class="top">
       <div class="brand">
-        <div class="wordmark"><span class="en">JuffaliTrucks</span></div>
+        <div class="wordmark"><span class="en"><span class="wm-j">Juffali</span><span class="wm-t">Trucks</span></span></div>
         <div class="sub"><span data-i18n-skip>${esc(MU.displayName())}</span> · ${esc(myCodeLabel())} · جدة</div>
       </div>
       <nav class="topnav">${nav}</nav>
@@ -1793,10 +1793,10 @@ function loginShell(inner, extraClass) {
   "</div>";
 }
 function loginBrandHtml() {
-  return '<div class="login-brand"><img class="login-logo" src="img/juffali-trucks-logo.png" alt="JuffaliTrucks">' +
+  return '<div class="login-brand"><img class="login-logo" src="img/juffali-trucks-logo-dark.png" alt="JuffaliTrucks">' +
     
     "<h1>متابعة الديلات</h1>" +
-    '<p class="muted">محمد الصمادي · ' + esc(myCodeLabel()) + " · جدة</p></div>";
+    '<p class="muted">بوابة فريق المبيعات · <bdi dir="ltr">JuffaliTrucks</bdi> · جدة</p></div>';
 }
 function loginHtml() {
   const head = loginBrandHtml();
@@ -1896,6 +1896,7 @@ function renderLogin() {
     if (!ui.totpTimer) ui.totpTimer = setInterval(tickTotpCountdown, 1000);
   }
   ensureQrLogin();
+  if (window.MU && MU.loadLocalStockCodes) MU.loadLocalStockCodes();
 }
 
 /* ===== TOTP 2FA (authenticator app) — login step shown only when the server answers {totpRequired:true} ===== */
@@ -2022,7 +2023,7 @@ function qrPanelHtml() {
   let inner = "";
   if (q.status === "ready") {
     const svg = typeof QR !== "undefined" ? QR.svg(qrApproveUrl(q.qrId), { scale: 4, border: 3 }) : "";
-    inner = '<div class="qr-frame" id="qr-frame">' + svg + "</div>" +
+    inner = '<button type="button" class="qr-frame qr-tap" id="qr-frame" data-action="qr-share" aria-label="مشاركة رابط الدخول">' + svg + "</button>" +
       '<p class="qr-timer"><span class="qr-timer-label">ينتهي خلال</span> <bdi dir="ltr" id="qr-countdown">' + qrLeftText(q) + "</bdi></p>";
   } else if (q.status === "loading" || q.status === "idle") {
     inner = '<div class="qr-frame qr-placeholder"><span class="muted">جارٍ تجهيز الباركود…</span></div>';
@@ -2038,6 +2039,8 @@ function qrPanelHtml() {
   return '<aside class="qr-panel" id="qr-panel" aria-label="تسجيل الدخول بالباركود">' +
     '<h2 class="login-sub qr-title">تسجيل الدخول بالباركود</h2>' + inner +
     '<p class="muted qr-hint">امسح الباركود بكاميرا جوالك المسجّل دخول فيه</p>' +
+    (q.status === "ready" ? '<div class="qr-share-row"><button class="btn qr-share-btn" type="button" data-action="qr-share-btn">مشاركة رابط الدخول</button></div>' +
+      '<p class="muted qr-mobile-hint">على الموبايل: اضغط على الباركود لمشاركة رابط الدخول أو نسخه لجهازك المسجّل</p>' : "") +
   "</aside>";
 }
 function qrPanelVisible() {
@@ -2248,7 +2251,9 @@ function twofaCardHtml() {
       "<li>افتح تطبيق المصادقة على جوالك وأضف حساباً جديداً ثم امسح الباركود الظاهر هنا.</li>" +
       "<li>إذا تعذّر المسح، أدخل المفتاح يدوياً.</li>" +
       "<li>أدخل الرمز المكوّن من ستة أرقام الذي يظهر في التطبيق ثم اضغط زر تأكيد التفعيل.</li></ol>" +
-      '<div class="twofa-qr" id="twofa-qr">' + qr + "</div>" +
+      '<a class="qr-tap-link" id="twofa-qr-link" href="' + esc(st.otpauthUrl) + '" aria-label="فتح في تطبيق المصادقة"><div class="twofa-qr" id="twofa-qr">' + qr + "</div></a>" +
+      '<p class="twofa-open-row"><a class="btn primary" id="twofa-open-app" href="' + esc(st.otpauthUrl) + '">فتح في تطبيق المصادقة</a></p>' +
+      '<p class="muted twofa-tap-hint">اضغط على الباركود لفتحه مباشرة في تطبيق المصادقة على جوالك</p>' +
       '<p class="twofa-secret-line"><span>المفتاح اليدوي:</span> <bdi class="twofa-secret" dir="ltr" id="twofa-secret">' + esc(grouped) + "</bdi> " +
       '<button class="btn small" type="button" data-action="twofa-copy">نسخ المفتاح</button></p>' +
       '<form id="twofa-confirm-form" class="login-inline" novalidate>' +
@@ -2268,7 +2273,7 @@ function twofaCardHtml() {
       '<p><button class="btn primary" type="button" data-action="twofa-setup">تفعيل تطبيق المصادقة</button></p>';
   }
   const msg = (f.error ? '<p class="errors" id="twofa-error">' + esc(f.error) + "</p>" : "") + (f.info ? '<p class="twofa-info" id="twofa-info" role="status">' + esc(f.info) + "</p>" : "");
-  return '<div class="twofa-card" id="twofa-card"><h2>المصادقة الثنائية – تطبيق المصادقة ' + badge + "</h2>" + body + msg + "</div>";
+  return '<div class="twofa-card" id="twofa-card"><h2>المصادقة الثنائية – تطبيق المصادقة ' + badge + "</h2>" + body + msg + (window.QRMobile ? QRMobile.scanButtonHtml() : "") + "</div>";
 }
 async function twofaSetup() {
   const f = twofaState();
@@ -2538,6 +2543,7 @@ function onClick(event) {
   if (!el) return;
   const action = el.dataset.action;
   const id = el.dataset.id;
+  if (window.QRMobile && QRMobile.onClick(action)) return;
   if (/^(signup|admin)-/.test(action)) { MU.onClick(action, el); return; }
   if (action === "nav") {
     const wasStock = ui.screen === "stock";
@@ -2890,6 +2896,7 @@ function onInput(event) {
 }
 function onChange(event) {
   const target = event.target;
+  if (target.id === "su-code-select" && window.MU && MU.onChange) { MU.onChange(event); return; }
   if (target.id === "f-track") ui.track = target.value;
   else if (target.id === "f-stage") ui.stage = target.value;
   else if (target.id === "f-priority") ui.priority = target.value;
