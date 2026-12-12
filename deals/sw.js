@@ -1,6 +1,6 @@
 /* Service worker: يخزّن ملفات التطبيق (HTML/CSS/JS/خطوط/vendor/صور) لفتح سريع وبدون إنترنت.
    index.html: الشبكة أولاً ثم النسخة المخزنة (حتى تصل التحديثات). طلبات دالة Netlify (/api/...) لا تُخزّن أبداً. */
-const VERSION = "2026-12-12-dashboard-4";
+const VERSION = "2026-12-12-yard-5";
 const CACHE = "jt-deals-" + VERSION;
 const SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./css/styles.css",

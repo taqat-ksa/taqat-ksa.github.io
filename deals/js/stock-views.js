@@ -719,9 +719,9 @@
     const names = { avail: T.avail, temp: T.temp, soon: T.soon };
     const title = picked.length === 1 ? (picked[0] === "avail" ? T.tAvail : picked[0] === "temp" ? T.tTemp : T.tSoon) : T.tMix + " — " + picked.map((p) => names[p]).join(" + ");
     const withNote = sel.temp || sel.soon || list.some((x) => x.kind !== "avail");
+    const flt = yardFilters(), F = yardFT();
     const all = mergedRows().filter((r) => (!flt.model || yardModelKey(r) === flt.model) && (!flt.year || yardYearKey(r) === flt.year));
     const counts = { avail: all.filter(yardIsFree).length, temp: all.filter(yardIsTemp).length, soon: all.filter(yardIsSoon).length };
-    const flt = yardFilters(), F = yardFT();
     const fltLine = (flt.model || flt.year) ? '<div class="yd-filter-line">' + [flt.model ? e(F.sModel) + ": " + e(flt.model) : "", flt.year ? e(F.sYear) + ": <bdi>" + e(flt.year) + "</bdi>" : ""].filter(Boolean).join(" · ") + "</div>" : "";
     const countText = picked.length === 1 ? String(list.length) : list.length + " (" + picked.map((p) => names[p] + ": " + counts[p]).join(" · ") + ")";
     const now = I18N.dtf("-u-ca-gregory-nu-latn", { timeZone: "Asia/Riyadh", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
