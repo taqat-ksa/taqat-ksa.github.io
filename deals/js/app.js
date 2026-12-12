@@ -339,11 +339,19 @@ function updateBell() {
   count.hidden = n === 0;
   count.textContent = n > 9 ? "9+" : String(n);
 }
-const NAV_ICONS = { home: "⌂", deals: "▤", prospects: "☺", stock: "▦", quotes: "✎", report: "▥", settings: "⚙" };
+const NAV_ICONS = {
+  home: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M7.5 13.5h2M11 13.5h2M14.5 13.5h2M7.5 17h2M11 17h2"/></svg>',
+  deals: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M8.5 7V5.5A1.5 1.5 0 0 1 10 4h4a1.5 1.5 0 0 1 1.5 1.5V7"/><path d="M3 12.5h18M10.5 12.5v2h3v-2"/></svg>',
+  prospects: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3.2"/><path d="M3 20c0-3.3 2.7-5.5 6-5.5s6 2.2 6 5.5"/><path d="M16 5.2a3.2 3.2 0 0 1 0 5.8M18 14.8c1.9.7 3 2.5 3 5.2"/></svg>',
+  stock: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 6.5h11v9.5h-11z"/><path d="M13.5 9.5H18l3.5 3.5V16h-8"/><circle cx="6.5" cy="17.8" r="1.9"/><circle cx="17.5" cy="17.8" r="1.9"/><path d="M8.4 17.8h7.2M2.5 16h2.1M19.4 16h2.1"/></svg>',
+  quotes: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M6 3h8.5L19 7.5V21H6z"/><path d="M14 3v5h5"/><path d="M9 12h7M9 15.5h7M9 18.5h4"/></svg>',
+  report: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20.5h16"/><path d="M6.5 20.5v-6M11.5 20.5V8M16.5 20.5v-9.5"/><path d="M4.5 9l5-4 4 2.5 5.5-4"/></svg>',
+  settings: '<svg class="bnav-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M19.4 14.5a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V20a2 2 0 1 1-4 0v-.1a1.6 1.6 0 0 0-1-1.5 1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H4a2 2 0 1 1 0-4h.1a1.6 1.6 0 0 0 1.5-1 1.6 1.6 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H10a1.6 1.6 0 0 0 1-1.5V4a2 2 0 1 1 4 0v.1a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V10a1.6 1.6 0 0 0 1.5 1H20a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z"/></svg>',
+};
 function shellHtml() {
   const items = [["home", "اليوم"], ["deals", "الديلات"], ["prospects", "المحتملين"], ["stock", "الستوك"], ["quotes", "عرض سعر"], ["report", "التقرير"], ["settings", "الإعدادات"]];
   const nav = items.map(([id, label]) => `<button class="navbtn${ui.screen === id ? " active" : ""}" data-action="nav" data-screen="${id}">${label}</button>`).join("");
-  const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong>${NAV_ICONS[id] || "•"}</strong>${label}</button>`).join("");
+  const bottom = items.map(([id, label]) => `<button class="${ui.screen === id ? "active" : ""}" data-action="nav" data-screen="${id}"><strong class="bnav-ico">${NAV_ICONS[id] || "•"}</strong>${label}</button>`).join("");
   return `
     <header class="top">
       <div class="brand">

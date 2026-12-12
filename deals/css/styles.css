@@ -917,3 +917,9 @@ main select { max-width: 100%; }
 .q-incfmt .q-incfmt-side h3 { margin: 0 0 6px; font-size: .9rem; }
 .q-incfmt textarea { width: 100%; box-sizing: border-box; }
 .qd-incl-s { margin: 0 0 1mm; }
+
+/* Mobile bottom nav: lightweight stroke icons */
+.bottomnav button strong.bnav-ico { display: flex; align-items: center; justify-content: center; height: 20px; margin: 0 0 3px; line-height: 1; }
+.bottomnav .bnav-icon { display: block; width: 20px; height: 20px; flex: none; color: var(--orange); opacity: .78; }
+.bottomnav button.active .bnav-icon { opacity: 1; stroke-width: 2.2; }
+.bottomnav button { display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.2; }
